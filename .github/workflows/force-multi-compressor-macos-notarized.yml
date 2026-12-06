@@ -1,0 +1,164 @@
+name: FORCE MULTI COMPRESSOR — LIBERTY RELEASE CENTER
+run-name: Force Multi Compressor 0.2.7 — Apple Developer ID notarization
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/force-multi-compressor-macos-notarized.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: liberty-release-center-force-multi-compressor
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: 'd7d50e07655f5ada1e07e689b44724292fae5ea5'
+  LIBERTY_PRODUCT_NAME: Force Multi Compressor
+  LIBERTY_TARGET: ForceMultiCompressor
+  LIBERTY_SLUG: force-multi-compressor
+  LIBERTY_VERSION: '0.2.7'
+jobs:
+  mac-build:
+    name: ARM64 AU/VST3 — frozen source QC (no Apple secrets)
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: BSM1973/Liberty-Force-Multi-Compressor
+          ref: ${{ env.SOURCE_SHA }}
+          path: plugin-src
+          persist-credentials: false
+      - name: Confirm exact approved production source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C plugin-src rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git -C plugin-src rev-parse HEAD:src)" = "1733658a5a4524484c92569c8405eacf455d34eb"
+          test "$(git -C plugin-src rev-parse HEAD:CMakeLists.txt)" = "117ef9e8a20c92b9b3b85cfa181f2fe2f793a39a"
+          grep -Fq 'project(ForceMultiCompressor VERSION 0.2.7' plugin-src/CMakeLists.txt
+          bash -n ReleaseCenter/macos/sign_notarize.sh
+      - name: Configure compile and repeat complete tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S plugin-src -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          cmake --build build --config Release --parallel 2
+          ctest --test-dir build -C Release --output-on-failure --repeat until-fail:3
+      - name: Validate AU and VST3 before signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports "$HOME/Library/Audio/Plug-Ins/Components"
+          root="build/ForceMultiCompressor_artefacts/Release"
+          au="$root/AU/Force Multi Compressor.component"
+          vst="$root/VST3/Force Multi Compressor.vst3"
+          for bundle in "$au" "$vst"; do
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+            test -x "$bundle/Contents/MacOS/$executable"
+            test "$(/usr/bin/lipo -archs "$bundle/Contents/MacOS/$executable")" = arm64
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "$LIBERTY_VERSION"
+            codesign --force --sign - "$bundle"
+            codesign --verify --strict --verbose=2 "$bundle"
+          done
+          ditto "$au" "$HOME/Library/Audio/Plug-Ins/Components/Force Multi Compressor.component"
+          killall AudioComponentRegistrar 2>/dev/null || true
+          auval -v aufx FmCp Lbms | tee reports/auval.txt
+          grep -Fq 'AU VALIDATION SUCCEEDED' reports/auval.txt
+          curl --fail --location --retry 5 --retry-all-errors --connect-timeout 20 --max-time 180 --retry-max-time 300 "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip" -o pluginval.zip
+          unzip -q pluginval.zip -d pluginval-bin
+          tool="pluginval-bin/pluginval.app/Contents/MacOS/pluginval"
+          chmod +x "$tool"
+          "$tool" validate --strictness-level 10 --junit-xml reports/pluginval.xml "$vst"
+      - name: Preserve validated ARM64 bundles for isolated signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p exported-mac
+          root="build/ForceMultiCompressor_artefacts/Release"
+          ditto -c -k --keepParent "$root/AU/Force Multi Compressor.component" exported-mac/au.zip
+          ditto -c -k --keepParent "$root/VST3/Force Multi Compressor.vst3" exported-mac/vst3.zip
+          for archive in exported-mac/*.zip; do unzip -tq "$archive"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: force-multi-compressor-v0.2.7-validated-unsigned-arm64
+          path: exported-mac/*.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Force-Multi-Compressor-v0.2.7-pre-sign-QC
+          path: |
+            build/Testing/Temporary/LastTest.log
+            reports/*.xml
+            reports/*.txt
+            build/reports/*.png
+          if-no-files-found: warn
+  apple-notarization:
+    name: Developer ID — Apple Accepted — staple — Gatekeeper
+    needs: mac-build
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - name: Checkout trusted Release Center only
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: force-multi-compressor-v0.2.7-validated-unsigned-arm64
+          path: incoming
+      - name: Existing trusted Release Center signing and notarization
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: bash ReleaseCenter/macos/sign_notarize.sh
+      - name: Name package accurately and verify final signature and ticket
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="release-output/LIBERTY-force-multi-compressor-macOS-Universal-v0.2.7-SIGNED-NOTARIZED.pkg"
+          name="LIBERTY-force-multi-compressor-macOS-ARM64-v0.2.7-SIGNED-NOTARIZED.pkg"
+          pkg="release-output/$name"
+          test -s "$old"
+          mv "$old" "$pkg"
+          /usr/sbin/pkgutil --check-signature "$pkg"
+          /usr/bin/xcrun stapler validate "$pkg"
+          /usr/sbin/spctl --assess --type install --verbose=2 "$pkg"
+          (cd release-output && shasum -a 256 "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        id: published
+        with:
+          name: LIBERTY-force-multi-compressor-macOS-ARM64-v0.2.7-SIGNED-NOTARIZED
+          path: |
+            release-output/*.pkg
+            release-output/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.published.outputs.artifact-id }}
+          path: verified-macos
+          merge-multiple: true
+      - name: Verify the actual downloaded notarized package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="LIBERTY-force-multi-compressor-macOS-ARM64-v0.2.7-SIGNED-NOTARIZED.pkg"
+          cmp "release-output/$name" "verified-macos/$name"
+          (cd verified-macos && shasum -a 256 -c "$name.sha256")
+          /usr/sbin/pkgutil --check-signature "verified-macos/$name"
+          /usr/bin/xcrun stapler validate "verified-macos/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "verified-macos/$name"

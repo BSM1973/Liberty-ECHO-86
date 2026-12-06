@@ -65,10 +65,29 @@ jobs:
             codesign --force --sign - "$bundle"
             codesign --verify --strict --verbose=2 "$bundle"
           done
-          ditto "$au" "$HOME/Library/Audio/Plug-Ins/Components/Force Multi Compressor.component"
+          destination="$HOME/Library/Audio/Plug-Ins/Components/Force Multi Compressor.component"
+          ditto "$au" "$destination"
+          codesign --verify --strict --verbose=2 "$destination"
+          type=$(/usr/libexec/PlistBuddy -c 'Print :AudioComponents:0:type' "$destination/Contents/Info.plist")
+          subtype=$(/usr/libexec/PlistBuddy -c 'Print :AudioComponents:0:subtype' "$destination/Contents/Info.plist")
+          manufacturer=$(/usr/libexec/PlistBuddy -c 'Print :AudioComponents:0:manufacturer' "$destination/Contents/Info.plist")
+          test "$type:$subtype:$manufacturer" = "aufx:FmCp:Lbms"
           killall AudioComponentRegistrar 2>/dev/null || true
-          auval -v aufx FmCp Lbms | tee reports/auval.txt
-          grep -Fq 'AU VALIDATION SUCCEEDED' reports/auval.txt
+          rm -f "$HOME/Library/Caches/AudioUnitCache/com.apple.audiounits.cache" "$HOME/Library/Caches/AudioUnitCache/com.apple.audiounits.sandboxed.cache"
+          validated=0
+          for attempt in 1 2 3 4 5; do
+            echo "Audio Unit registration and validation attempt $attempt"
+            /usr/bin/auval -a > "reports/au-discovery-$attempt.txt" 2>&1 || true
+            if /usr/bin/auval -v "$type" "$subtype" "$manufacturer" > "reports/auval-attempt-$attempt.txt" 2>&1 && grep -Fq 'AU VALIDATION SUCCEEDED' "reports/auval-attempt-$attempt.txt"; then
+              cp "reports/auval-attempt-$attempt.txt" reports/auval.txt
+              validated=1
+              break
+            fi
+            cat "reports/auval-attempt-$attempt.txt"
+            sleep 3
+          done
+          test "$validated" = 1
+          cat reports/auval.txt
           curl --fail --location --retry 5 --retry-all-errors --connect-timeout 20 --max-time 180 --retry-max-time 300 "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip" -o pluginval.zip
           unzip -q pluginval.zip -d pluginval-bin
           tool="pluginval-bin/pluginval.app/Contents/MacOS/pluginval"

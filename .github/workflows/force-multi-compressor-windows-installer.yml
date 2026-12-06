@@ -1,0 +1,142 @@
+name: FORCE MULTI COMPRESSOR — Windows installer
+run-name: Force Multi Compressor 0.2.7 — Windows x64 EXE
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/force-multi-compressor-windows-installer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: liberty-force-multi-compressor-windows-installer
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: '107ba11f66404188a814812ab85cc0769418acb0'
+  LIBERTY_PRODUCT_NAME: Force Multi Compressor
+  LIBERTY_TARGET: ForceMultiCompressor
+  LIBERTY_SLUG: force-multi-compressor
+  LIBERTY_VERSION: '0.2.7'
+  LIBERTY_STANDALONE: 'false'
+jobs:
+  windows-installer:
+    name: Windows x64 VST3 — build, validate, install EXE
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: BSM1973/Liberty-Force-Multi-Compressor
+          ref: ${{ env.SOURCE_SHA }}
+          path: plugin-src
+          persist-credentials: false
+      - name: Confirm frozen Gold Master source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git -C plugin-src rev-parse HEAD) -ne $env:SOURCE_SHA) { throw 'Wrong source commit' }
+          if ((git -C plugin-src rev-parse HEAD:src) -ne '1733658a5a4524484c92569c8405eacf455d34eb') { throw 'Production source changed' }
+          if ((git -C plugin-src rev-parse HEAD:CMakeLists.txt) -ne '117ef9e8a20c92b9b3b85cfa181f2fe2f793a39a') { throw 'CMake source changed' }
+          if (!(Select-String -Path plugin-src/CMakeLists.txt -SimpleMatch 'project(ForceMultiCompressor VERSION 0.2.7')) { throw 'Wrong plugin version' }
+      - name: Configure compile and repeat complete tests
+        shell: pwsh
+        run: |
+          cmake -S plugin-src -B build -A x64 -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure --repeat until-fail:3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate x64 VST3 before packaging
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = 'build/ForceMultiCompressor_artefacts/Release/VST3/Force Multi Compressor.vst3'
+          $binary = Join-Path $bundle 'Contents/x86_64-win/Force Multi Compressor.vst3'
+          if (!(Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Missing x64 binary' }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $binary).Path)
+          if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes,0) -ne 0x5A4D) { throw 'Invalid PE header' }
+          $pe = [BitConverter]::ToInt32($bytes,60)
+          if ($pe -lt 64 -or $pe -gt ($bytes.Length - 6)) { throw 'Invalid PE offset' }
+          if ([BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$pe+4) -ne 0x8664) { throw 'Not x64' }
+          Invoke-WebRequest 'https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip' -OutFile pluginval.zip -MaximumRetryCount 5 -RetryIntervalSec 10 -TimeoutSec 180
+          Expand-Archive pluginval.zip -DestinationPath pluginval-bin
+          New-Item -ItemType Directory -Force reports | Out-Null
+          & '.\pluginval-bin\pluginval.exe' validate --strictness-level 10 --junit-xml reports/pluginval-windows.xml "$bundle"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Create Inno Setup installer using trusted Release Center
+        shell: pwsh
+        run: ./ReleaseCenter/windows/build.ps1
+      - name: Test silent installation and verify installed files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "LIBERTY-$env:LIBERTY_SLUG-Windows-x64-v$env:LIBERTY_VERSION-UNSIGNED.exe"
+          $exe = (Resolve-Path -LiteralPath (Join-Path 'release-output' $name)).Path
+          $log = Join-Path $env:GITHUB_WORKSPACE 'reports\installer.log'
+          $logArgument = '/LOG="' + $log + '"'
+          $process = Start-Process -FilePath $exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',$logArgument) -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exit code $($process.ExitCode)" }
+          $source = (Resolve-Path -LiteralPath 'build/ForceMultiCompressor_artefacts/Release/VST3/Force Multi Compressor.vst3').Path
+          $installed = Join-Path $env:CommonProgramFiles 'VST3\Force Multi Compressor.vst3'
+          if (!(Test-Path -LiteralPath $installed -PathType Container)) { throw 'Installed VST3 missing' }
+          $files = @(Get-ChildItem -LiteralPath $source -Recurse -File)
+          if ($files.Count -eq 0) { throw 'Empty source bundle' }
+          foreach ($file in $files) {
+            $relative = $file.FullName.Substring($source.Length+1)
+            $dest = Join-Path $installed $relative
+            if (!(Test-Path -LiteralPath $dest -PathType Leaf)) { throw "Missing installed file: $relative" }
+            if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash) { throw "Installed hash mismatch: $relative" }
+          }
+          & '.\pluginval-bin\pluginval.exe' validate --strictness-level 10 --junit-xml reports/pluginval-installed.xml "$installed"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $uninstaller = Join-Path $env:ProgramFiles 'Liberty Music Software\Force Multi Compressor\unins000.exe'
+          if (!(Test-Path -LiteralPath $uninstaller -PathType Leaf)) { throw 'Uninstaller missing' }
+          "Installed VST3 files verified: $($files.Count); pluginval 10 passed; uninstaller exists." | Set-Content reports/installer-verification.txt
+      - name: Generate installer checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "LIBERTY-$env:LIBERTY_SLUG-Windows-x64-v$env:LIBERTY_VERSION-UNSIGNED.exe"
+          $exe = Join-Path 'release-output' $name
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii -LiteralPath "$exe.sha256"
+      - uses: actions/upload-artifact@v4
+        id: published
+        with:
+          name: LIBERTY-force-multi-compressor-Windows-x64-v0.2.7-EXE-UNSIGNED
+          path: |
+            release-output/*.exe
+            release-output/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.published.outputs.artifact-id }}
+          path: verified-windows
+          merge-multiple: true
+      - name: Verify actual downloadable EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "LIBERTY-$env:LIBERTY_SLUG-Windows-x64-v$env:LIBERTY_VERSION-UNSIGNED.exe"
+          $file = Join-Path verified-windows $name
+          $expected = ((Get-Content -Raw -LiteralPath "$file.sha256").Trim() -split '\s+',2)[0]
+          if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) { throw 'Downloaded EXE hash mismatch' }
+          if ((Get-FileHash -LiteralPath (Join-Path release-output $name) -Algorithm SHA256).Hash -ne $expected) { throw 'Build output hash mismatch' }
+          Get-FileHash -LiteralPath $file -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Force-Multi-Compressor-v0.2.7-Windows-installer-QC
+          path: |
+            build/Testing/Temporary/LastTest.log
+            reports/*.xml
+            reports/*.txt
+            reports/*.log
+          if-no-files-found: warn

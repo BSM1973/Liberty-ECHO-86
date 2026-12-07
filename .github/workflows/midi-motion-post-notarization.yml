@@ -1,0 +1,296 @@
+name: MIDI Motion v0.5.96 Post-notarization Gold Master QA
+on:
+  push:
+    branches: [qa/midi-motion-v0596-post-notarization]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: midi-motion-fast-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  window:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.guard.outputs.build }}
+    steps:
+      - id: guard
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [[ "$EVENT" != schedule ]]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            now=$(date -u +%s)
+            start=$(date -u -d '2026-12-02 18:00:00' +%s)
+            end=$(date -u -d '2026-12-03 08:00:00' +%s)
+            if (( now >= start && now < end )); then
+              echo "build=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "build=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+  build:
+    needs: window
+    if: needs.window.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: Windows x64
+            arch: '-A x64'
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: BSM1973/Liberty-Midi-Motion
+          ref: '6fee79cae5481cdb581b0b08a1eccc54f725e84a'
+          persist-credentials: false
+      - name: Confirm frozen candidate
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = '6fee79cae5481cdb581b0b08a1eccc54f725e84a'
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.arch }}
+      - name: Compile
+        run: cmake --build build --config Release --parallel 2
+      - name: Sign native macOS bundles
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bundle in "build/LibertyMidiMotion_artefacts/Release/VST3/Liberty MIDI Motion.vst3" "build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component"; do
+            test -d "$bundle"
+            /usr/bin/codesign --force --deep --sign - "$bundle"
+            /usr/bin/codesign --verify --deep --strict "$bundle"
+          done
+      - name: Test
+        shell: bash
+        run: |
+          mkdir -p build/motion-ui-qa
+          ctest --test-dir build -C Release --output-on-failure
+      - name: Validate native Audio Unit
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          component="build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component"
+          executable="$component/Contents/MacOS/Liberty MIDI Motion"
+          test -x "$executable"
+          /usr/libexec/PlistBuddy -c 'Print :AudioComponents:0' "$component/Contents/Info.plist"
+          /usr/bin/vtool -show-build "$executable" | tee build/motion-ui-qa/au-build-target.txt
+          grep -Eq 'minos[[:space:]]+13\.0([[:space:]]|$)' build/motion-ui-qa/au-build-target.txt
+          /usr/bin/codesign --verify --deep --strict "$component"
+          # Install in the system component directory on the ephemeral runner.
+          # Registration is asynchronous; wait for discovery before invoking validation.
+          installed="/Library/Audio/Plug-Ins/Components/Liberty MIDI Motion.component"
+          sudo mkdir -p /Library/Audio/Plug-Ins/Components
+          sudo /usr/bin/ditto "$component" "$installed"
+          /usr/bin/codesign --verify --deep --strict "$installed"
+          killall AudioComponentRegistrar 2>/dev/null || true
+          discovered=false
+          for attempt in {1..12}; do
+            /usr/bin/auval -a > build/motion-ui-qa/au-registration.txt 2>&1 || true
+            if grep -Eq 'aumi[[:space:]]+Lmmo[[:space:]]+Lbms' build/motion-ui-qa/au-registration.txt; then
+              discovered=true
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$discovered" != true ]]; then
+            cat build/motion-ui-qa/au-registration.txt
+            echo "AU discovery failed after registration polling" >&2
+            exit 1
+          fi
+          /usr/bin/auval -v aumi Lmmo Lbms > build/motion-ui-qa/au-validation.txt 2>&1 || { cat build/motion-ui-qa/au-validation.txt; exit 1; }
+          cat build/motion-ui-qa/au-validation.txt
+          grep -F 'AU VALIDATION SUCCEEDED' build/motion-ui-qa/au-validation.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: midi-motion-ui-${{ matrix.os }}
+          path: |
+            build/motion-ui-qa/*.png
+            build/motion-ui-qa/*.csv
+            build/motion-ui-qa/au-*.txt
+          if-no-files-found: warn
+      - name: Package macOS formats separately
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "build/LibertyMidiMotion_artefacts/Release/VST3/Liberty MIDI Motion.vst3" packages/Liberty-MIDI-Motion-VST3-macOS-ARM64.zip
+          /usr/bin/ditto -c -k --sequesterRsrc --keepParent "build/LibertyMidiMotionNativeAU_artefacts/Release/AU/Liberty MIDI Motion.component" packages/Liberty-MIDI-Motion-AU-macOS-ARM64.zip
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: Liberty-MIDI-Motion-VST3-macOS-ARM64
+          path: packages/Liberty-MIDI-Motion-VST3-macOS-ARM64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: Liberty-MIDI-Motion-AU-macOS-ARM64
+          path: packages/Liberty-MIDI-Motion-AU-macOS-ARM64.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Liberty-MIDI-Motion-VST3-Windows-x64
+          path: build/LibertyMidiMotion_artefacts/Release/VST3/
+          if-no-files-found: error
+
+      - name: Verify macOS archive roundtrip and SHA256
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package-qa/au package-qa/vst3
+          /usr/bin/ditto -x -k packages/Liberty-MIDI-Motion-AU-macOS-ARM64.zip package-qa/au
+          /usr/bin/ditto -x -k packages/Liberty-MIDI-Motion-VST3-macOS-ARM64.zip package-qa/vst3
+          /usr/bin/codesign --verify --deep --strict "package-qa/au/Liberty MIDI Motion.component"
+          /usr/bin/codesign --verify --deep --strict "package-qa/vst3/Liberty MIDI Motion.vst3"
+          test -x "package-qa/au/Liberty MIDI Motion.component/Contents/MacOS/Liberty MIDI Motion"
+          test -x "package-qa/vst3/Liberty MIDI Motion.vst3/Contents/MacOS/Liberty MIDI Motion"
+          (cd packages && shasum -a 256 *.zip > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
+      - name: Package and verify Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force packages, package-qa | Out-Null
+          $bundle = 'build/LibertyMidiMotion_artefacts/Release/VST3/Liberty MIDI Motion.vst3'
+          $zip = 'packages/Liberty-MIDI-Motion-VST3-Windows-x64.zip'
+          Compress-Archive -Path $bundle -DestinationPath $zip -Force
+          Expand-Archive -Path $zip -DestinationPath package-qa -Force
+          $relative = 'Contents/x86_64-win/Liberty MIDI Motion.vst3'
+          $original = Join-Path $bundle $relative
+          $restored = Join-Path 'package-qa/Liberty MIDI Motion.vst3' $relative
+          if (!(Test-Path $original) -or !(Test-Path $restored)) { throw 'VST3 binary missing' }
+          if ((Get-FileHash $original).Hash -ne (Get-FileHash $restored).Hash) { throw 'Extracted binary hash mismatch' }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Liberty-MIDI-Motion-VST3-Windows-x64.zip" | Set-Content -Encoding ascii packages/SHA256SUMS.txt
+      - name: Load extracted VST3 in native host
+        shell: bash
+        run: |
+          set -euo pipefail
+          host=$(cat build/archive-host-Release.txt)
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            host=$(cygpath -u "$host")
+            bundle="package-qa/Liberty MIDI Motion.vst3"
+          else
+            bundle="package-qa/vst3/Liberty MIDI Motion.vst3"
+          fi
+          "$host" "$bundle"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: midi-motion-verified-packages-${{ matrix.os }}
+          path: |
+            packages/*.zip
+            packages/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Build Windows EXE installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          & $iscc packaging/windows.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+          $exe = 'installers/Liberty-MIDI-Motion-Windows-x64-v0.5.96-QA.exe'
+          if (!(Test-Path $exe)) { throw 'EXE missing' }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Liberty-MIDI-Motion-Windows-x64-v0.5.96-QA.exe" | Set-Content -Encoding ascii installers/SHA256SUMS.txt
+      - name: Install, load and uninstall Windows VST3
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'installers/Liberty-MIDI-Motion-Windows-x64-v0.5.96-QA.exe').Path
+          $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Install failed: $($p.ExitCode)" }
+          $bundle = Join-Path $env:CommonProgramFiles 'VST3\Liberty MIDI Motion.vst3'
+          $relative = 'Contents\x86_64-win\Liberty MIDI Motion.vst3'
+          $original = Join-Path 'build/LibertyMidiMotion_artefacts/Release/VST3/Liberty MIDI Motion.vst3' $relative
+          if ((Get-FileHash $original).Hash -ne (Get-FileHash (Join-Path $bundle $relative)).Hash) { throw 'Installed binary differs' }
+          $hostExe = (Get-Content build/archive-host-Release.txt -Raw).Trim()
+          & $hostExe $bundle
+          if ($LASTEXITCODE -ne 0) { throw 'Installed VST3 host test failed' }
+          $uninstaller = Get-ChildItem (Join-Path $env:ProgramData 'Liberty Music Software\Liberty MIDI Motion') -Filter 'unins*.exe' | Select-Object -First 1
+          if (!$uninstaller) { throw 'Uninstaller missing' }
+          $p = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($p.ExitCode -ne 0 -or (Test-Path (Join-Path $bundle $relative))) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: midi-motion-windows-installer-unsigned-qa
+          path: installers/
+          if-no-files-found: error
+  notarized-macos:
+    name: macOS ARM64 — actual signed PKG installation
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: BSM1973/Liberty-Midi-Motion
+          ref: '6fee79cae5481cdb581b0b08a1eccc54f725e84a'
+          persist-credentials: false
+      - name: Confirm exact frozen source and build native host QA
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "6fee79cae5481cdb581b0b08a1eccc54f725e84a"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
+          cmake --build build --config Release --target MotionVst3QA --parallel 2
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47805955843
+          artifact-ids: 16058186061
+          path: signed-package
+          merge-multiple: true
+      - name: Verify notarized file and install actual package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="LIBERTY-midi-motion-macOS-ARM64-v0.5.96-SIGNED-NOTARIZED.pkg"
+          pkg="signed-package/$name"
+          (cd signed-package && shasum -a 256 -c "$name.sha256")
+          pkgutil --check-signature "$pkg"
+          xcrun stapler validate "$pkg"
+          spctl --assess --type install --verbose=2 "$pkg"
+          sudo installer -pkg "$pkg" -target /
+          au="/Library/Audio/Plug-Ins/Components/Liberty MIDI Motion.component"
+          vst="/Library/Audio/Plug-Ins/VST3/Liberty MIDI Motion.vst3"
+          for bundle in "$au" "$vst"; do
+            codesign --verify --deep --strict --verbose=2 "$bundle"
+            codesign -dv --verbose=2 "$bundle" 2>&1 | grep -F 'Authority=Developer ID Application:'
+            exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+            test "$(lipo -archs "$bundle/Contents/MacOS/$exe")" = arm64
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "0.5.96"
+          done
+          "$(cat build/archive-host-Release.txt)" "$vst"
+          mkdir -p reports
+          killall AudioComponentRegistrar 2>/dev/null || true
+          for attempt in {1..12}; do
+            if auval -v aumi Lmmo Lbms > reports/auval-notarized.txt 2>&1 && grep -F 'AU VALIDATION SUCCEEDED' reports/auval-notarized.txt; then exit 0; fi
+            sleep 5
+          done
+          cat reports/auval-notarized.txt
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: midi-motion-v0.5.96-post-notarization-report
+          path: reports/
+          if-no-files-found: warn

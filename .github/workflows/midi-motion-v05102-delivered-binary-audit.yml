@@ -1,0 +1,68 @@
+name: MIDI Motion v0.5.102 Delivered Binary Audit
+on:
+  push:
+    branches:
+      - qa/midi-motion-v05102-delivered-binary-audit
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16133420260'
+          repository: BSM1973/Liberty-ECHO-86
+          run-id: '47974650094'
+          github-token: ${{ github.token }}
+          path: delivered
+          merge-multiple: true
+      - name: Audit exact distributed PKG payload and installed binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="LIBERTY-midi-motion-macOS-ARM64-v0.5.102-SIGNED-NOTARIZED.pkg"
+          (cd delivered && shasum -a 256 -c "$name.sha256")
+          pkgutil --check-signature "delivered/$name"
+          xcrun stapler validate "delivered/$name"
+          spctl --assess --type install --verbose=2 "delivered/$name"
+          pkgutil --expand-full "delivered/$name" expanded
+          mkdir -p reports
+          for ext in component vst3; do
+            bundle=$(find expanded -type d -name "Liberty MIDI Motion.$ext" -print -quit)
+            test -n "$bundle"
+            exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+            bin="$bundle/Contents/MacOS/$exe"
+            test -f "$bin"
+            /usr/bin/strings -a "$bin" > "reports/$ext-strings.txt"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = 0.5.102
+            for marker in 'v0.5.102' 'Root and scale' 'Velocity variation' 'Major pentatonic'; do
+              grep -F "$marker" "reports/$ext-strings.txt"
+            done
+            if grep -F -e 'transmission MIDI active' -e 'Module under development' "reports/$ext-strings.txt"; then
+              echo "::error::Delivered $ext contains old placeholder text."
+              exit 1
+            fi
+            shasum -a 256 "$bin" | tee "reports/$ext-payload-sha256.txt"
+          done
+          sudo installer -pkg "delivered/$name" -target /
+          for ext in component vst3; do
+            if [[ "$ext" == component ]]; then folder=Components; else folder=VST3; fi
+            bundle="/Library/Audio/Plug-Ins/$folder/Liberty MIDI Motion.$ext"
+            exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+            bin="$bundle/Contents/MacOS/$exe"
+            codesign --verify --deep --strict "$bundle"
+            hash=$(shasum -a 256 "$bin" | awk '{print $1}')
+            expected=$(awk '{print $1}' "reports/$ext-payload-sha256.txt")
+            test "$hash" = "$expected"
+            echo "$ext installed SHA256=$hash"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: midi-motion-v0.5.102-delivered-binary-audit
+          path: reports/*-sha256.txt
+          if-no-files-found: warn

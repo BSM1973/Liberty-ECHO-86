@@ -1,0 +1,161 @@
+name: LIBERTY MIDI MOTION v0.5.102 — LIBERTY RELEASE CENTER
+run-name: Liberty MIDI Motion 100 presets — direct binary notarization
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/midi-motion-100-presets-fast-notarized.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: liberty-release-center-midi-motion-fast
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: 'd4f548b2a4588a0fb1a02eb5570eb598c7d3f28e'
+  LIBERTY_PRODUCT_NAME: Liberty MIDI Motion
+  LIBERTY_TARGET: LibertyMidiMotion
+  LIBERTY_SLUG: midi-motion
+  LIBERTY_VERSION: '0.5.102'
+jobs:
+  source-ci-gate:
+    name: Require exact candidate green on both platforms
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - name: Verify completed installer qualification on pinned public repository run
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="https://api.github.com/repos/BSM1973/Liberty-Midi-Motion/actions/runs/48337400922"
+          result=$(curl --fail --silent --show-error --retry 5 --retry-all-errors "$url")
+          jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success"' <<< "$result" >/dev/null
+          jobs=$(curl --fail --silent --show-error --retry 5 --retry-all-errors "$url/jobs")
+          jq -e '[.jobs[] | select(.name == "macOS ARM64" or .name == "Windows x64")] | length == 2 and all(.conclusion == "success")' <<< "$jobs" >/dev/null
+          jq -e 'any(.jobs[]; .name == "macOS ARM64" and any(.steps[]; .name == "Validate native Audio Unit" and .conclusion == "success")) and any(.jobs[]; .name == "Windows x64" and any(.steps[]; .name == "Test" and .conclusion == "success"))' <<< "$jobs" >/dev/null
+          win=$(curl --fail --silent --show-error --retry 5 --retry-all-errors "https://api.github.com/repos/BSM1973/Liberty-Midi-Motion/actions/runs/48351956828/jobs")
+          jq -e 'any(.jobs[]; .conclusion == "success" and any(.steps[]; .name == "Verify installation and uninstall" and .conclusion == "success"))' <<< "$win" >/dev/null
+          echo "Exact candidate and Windows installer approved for signing."
+
+  mac-build:
+    name: Import exact validated ARM64 binaries
+    runs-on: macos-26
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-Midi-Motion
+          run-id: 48337400922
+          artifact-ids: 16308010069,16307600258
+          path: imported
+      - name: Verify and stage validated bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p exported-mac
+          for spec in "AU:component:au" "VST3:vst3:vst3"; do
+            IFS=: read -r format ext short <<< "$spec"
+            archive="$(find imported -name "Liberty-MIDI-Motion-$format-macOS-ARM64.zip" -print -quit)"
+            test -f "$archive"
+            mkdir -p "unpacked-$short"
+            ditto -x -k "$archive" "unpacked-$short"
+            bundle="unpacked-$short/Liberty MIDI Motion.$ext"
+            test -d "$bundle"
+            exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+            test "$(lipo -archs "$bundle/Contents/MacOS/$exe")" = arm64
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$bundle/Contents/Info.plist")" = "$LIBERTY_VERSION"
+            codesign --verify --deep --strict "$bundle"
+            cp "$archive" "exported-mac/$short.zip"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: midi-motion-v0.5.102-validated-unsigned-arm64
+          path: exported-mac/*.zip
+          if-no-files-found: error
+          compression-level: 0
+  apple-notarization:
+    name: Developer ID — Apple Accepted — staple — Gatekeeper
+    needs: [mac-build, source-ci-gate]
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - name: Checkout trusted Release Center only
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: midi-motion-v0.5.102-validated-unsigned-arm64
+          path: incoming
+      - name: Existing trusted Release Center signing and notarization
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: bash ReleaseCenter/macos/sign_notarize.sh
+      - name: Name package accurately and verify final signature and ticket
+        shell: bash
+        run: |
+          set -euo pipefail
+          old="release-output/LIBERTY-midi-motion-macOS-Universal-v0.5.102-SIGNED-NOTARIZED.pkg"
+          name="LIBERTY-midi-motion-macOS-ARM64-v0.5.102-SIGNED-NOTARIZED.pkg"
+          pkg="release-output/$name"
+          test -s "$old"
+          mv "$old" "$pkg"
+          /usr/sbin/pkgutil --check-signature "$pkg"
+          /usr/bin/xcrun stapler validate "$pkg"
+          /usr/sbin/spctl --assess --type install --verbose=2 "$pkg"
+          (cd release-output && shasum -a 256 "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        id: published
+        with:
+          name: LIBERTY-midi-motion-macOS-ARM64-v0.5.102-SIGNED-NOTARIZED
+          path: |
+            release-output/*.pkg
+            release-output/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.published.outputs.artifact-id }}
+          path: verified-macos
+          merge-multiple: true
+      - name: Verify the actual downloaded notarized package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="LIBERTY-midi-motion-macOS-ARM64-v0.5.102-SIGNED-NOTARIZED.pkg"
+          cmp "release-output/$name" "verified-macos/$name"
+          (cd verified-macos && shasum -a 256 -c "$name.sha256")
+          /usr/sbin/pkgutil --check-signature "verified-macos/$name"
+          /usr/bin/xcrun stapler validate "verified-macos/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "verified-macos/$name"
+  post-install-qa:
+    needs: apple-notarization
+    runs-on: macos-26
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LIBERTY-midi-motion-macOS-ARM64-v0.5.102-SIGNED-NOTARIZED
+          path: signed-package
+      - name: Verify installed AU and VST3
+        run: |
+          set -euo pipefail
+          cd signed-package
+          shasum -a 256 -c *.sha256
+          sudo installer -pkg *.pkg -target /
+          codesign --verify --deep --strict "/Library/Audio/Plug-Ins/Components/Liberty MIDI Motion.component"
+          codesign --verify --deep --strict "/Library/Audio/Plug-Ins/VST3/Liberty MIDI Motion.vst3"
+          killall AudioComponentRegistrar || true
+          for attempt in {1..12}; do
+            if auval -v aumi Lmmo Lbms > auval.txt 2>&1 && grep -Fq 'AU VALIDATION SUCCEEDED' auval.txt; then cat auval.txt; exit 0; fi
+            sleep 5
+          done
+          cat auval.txt
+          exit 1

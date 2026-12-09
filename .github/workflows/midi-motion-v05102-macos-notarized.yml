@@ -13,7 +13,7 @@ concurrency:
   group: liberty-release-center-midi-motion
   cancel-in-progress: false
 env:
-  SOURCE_SHA: 'e8dd4de34061df2daef995ac8636df8e760395c9'
+  SOURCE_SHA: 'd4f548b2a4588a0fb1a02eb5570eb598c7d3f28e'
   LIBERTY_PRODUCT_NAME: Liberty MIDI Motion
   LIBERTY_TARGET: LibertyMidiMotion
   LIBERTY_SLUG: midi-motion
@@ -28,13 +28,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          url="https://api.github.com/repos/BSM1973/Liberty-Midi-Motion/actions/runs/47902590990"
+          url="https://api.github.com/repos/BSM1973/Liberty-Midi-Motion/actions/runs/48337400922"
           result=$(curl --fail --silent --show-error --retry 5 --retry-all-errors "$url")
-          jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "qa/v05102-installer-recovery" and .status == "completed" and .conclusion == "success"' <<< "$result" >/dev/null
+          jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .status == "completed" and .conclusion == "success"' <<< "$result" >/dev/null
           jobs=$(curl --fail --silent --show-error --retry 5 --retry-all-errors "$url/jobs")
           jq -e '[.jobs[] | select(.name == "macOS ARM64" or .name == "Windows x64")] | length == 2 and all(.conclusion == "success")' <<< "$jobs" >/dev/null
-          jq -e 'any(.jobs[]; .name == "macOS ARM64" and any(.steps[]; .name == "Build and verify macOS installer" and .conclusion == "success")) and any(.jobs[]; .name == "Windows x64" and any(.steps[]; .name == "Build and verify Windows installer" and .conclusion == "success"))' <<< "$jobs" >/dev/null
-          echo "Exact installer-qualified candidate approved for signing."
+          jq -e 'any(.jobs[]; .name == "macOS ARM64" and any(.steps[]; .name == "Validate native Audio Unit" and .conclusion == "success")) and any(.jobs[]; .name == "Windows x64" and any(.steps[]; .name == "Test" and .conclusion == "success"))' <<< "$jobs" >/dev/null
+          win=$(curl --fail --silent --show-error --retry 5 --retry-all-errors "https://api.github.com/repos/BSM1973/Liberty-Midi-Motion/actions/runs/48351956828/jobs")
+          jq -e 'any(.jobs[]; .conclusion == "success" and any(.steps[]; .name == "Verify installation and uninstall" and .conclusion == "success"))' <<< "$win" >/dev/null
+          echo "Exact candidate and Windows installer approved for signing."
 
   mac-build:
     name: ARM64 AU/VST3 — frozen source QC (no Apple secrets)

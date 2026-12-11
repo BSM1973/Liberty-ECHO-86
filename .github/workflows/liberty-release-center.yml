@@ -12,6 +12,7 @@ on:
           - pedal-legends
           - echo-86
           - organix
+          - magneto-legends
       version:
         description: "Version (vide = version du catalogue)"
         type: string
@@ -30,7 +31,9 @@ jobs:
   select:
     name: Choose an approved Liberty product
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     outputs:
+      source_ref: ${{ steps.metadata.outputs.source_ref }}
       slug: ${{ steps.metadata.outputs.slug }}
       repository: ${{ steps.metadata.outputs.repository }}
       product_name: ${{ steps.metadata.outputs.product_name }}
@@ -49,12 +52,18 @@ jobs:
           python3 ReleaseCenter/tests/test_release_center.py
           bash -n ReleaseCenter/macos/preserve.sh
           bash -n ReleaseCenter/macos/sign_notarize.sh
-      - name: Resolve approved Liberty plugin (push releases ORGANIX)
+      - name: Resolve approved Liberty plugin
         id: metadata
         env:
-          LIBERTY_PLUGIN: ${{ inputs.plugin || 'organix' }}
+          LIBERTY_PLUGIN: ${{ inputs.plugin || (contains(github.event.head_commit.message, '[release magneto-legends]') && 'magneto-legends' || 'organix') }}
           LIBERTY_VERSION: ${{ inputs.version || '' }}
         run: python3 ReleaseCenter/resolve.py
+      - name: Require exact candidate CI approval before release
+        if: steps.metadata.outputs.slug == 'magneto-legends'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LIBERTY_PLUGIN: ${{ steps.metadata.outputs.slug }}
+        run: python3 ReleaseCenter/qualify.py
 
   mac-build:
     name: Build macOS universal AU and VST3 (NO Apple secrets)
@@ -69,7 +78,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ needs.select.outputs.repository }}
-          ref: main
+          ref: ${{ needs.select.outputs.source_ref }}
           path: plugin-src
           persist-credentials: false
       - name: Checkout JUCE 8 for ECHO 86
@@ -92,8 +101,11 @@ jobs:
             "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DORGANIX_BUILD_PLUGIN=ON -DBUILD_TESTING=ON
+      - name: Configure Magneto Legends universal AU/VST3
+        if: needs.select.outputs.slug == 'magneto-legends'
+        run: cmake -S plugin-src -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DMAGNETO_BUILD_PLUGIN=ON -DBUILD_TESTING=ON
       - name: Configure standard JUCE plugin universal
-        if: needs.select.outputs.juce_checkout != 'true' && needs.select.outputs.slug != 'organix'
+        if: needs.select.outputs.juce_checkout != 'true' && needs.select.outputs.slug != 'organix' && needs.select.outputs.slug != 'magneto-legends'
         run: cmake -S "plugin-src/${{ needs.select.outputs.source_dir }}" -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DPEDAL_LEGENDS_BUILD_PLUGIN=ON -DPEDAL_LEGENDS_BUILD_TESTS=ON
       - name: Build and test
         run: |
@@ -159,7 +171,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ needs.select.outputs.repository }}
-          ref: main
+          ref: ${{ needs.select.outputs.source_ref }}
           path: plugin-src
           persist-credentials: false
       - name: Checkout JUCE 8 for ECHO 86
@@ -180,8 +192,12 @@ jobs:
         run: |
           cmake -S plugin-src -B build -G "Visual Studio 17 2022" -A x64 -DORGANIX_BUILD_PLUGIN=ON -DBUILD_TESTING=ON
           if ($LASTEXITCODE -ne 0) { throw "Organix Windows CMake configure failed" }
+      - name: Configure Magneto Legends Windows x64
+        if: needs.select.outputs.slug == 'magneto-legends'
+        shell: pwsh
+        run: cmake -S plugin-src -B build -G "Visual Studio 17 2022" -A x64 -DMAGNETO_BUILD_PLUGIN=ON -DBUILD_TESTING=ON
       - name: Configure standard JUCE plugin x64
-        if: needs.select.outputs.juce_checkout != 'true' && needs.select.outputs.slug != 'organix'
+        if: needs.select.outputs.juce_checkout != 'true' && needs.select.outputs.slug != 'organix' && needs.select.outputs.slug != 'magneto-legends'
         shell: pwsh
         run: cmake -S "plugin-src/${{ needs.select.outputs.source_dir }}" -B build -G "Visual Studio 17 2022" -A x64 -DPEDAL_LEGENDS_BUILD_PLUGIN=ON -DPEDAL_LEGENDS_BUILD_TESTS=ON
       - name: Build and test
@@ -200,6 +216,13 @@ jobs:
           LIBERTY_VERSION: ${{ needs.select.outputs.version }}
           LIBERTY_STANDALONE: ${{ needs.select.outputs.standalone }}
         run: ./ReleaseCenter/windows/build.ps1
+      - name: Verify Magneto Legends installer and uninstaller
+        if: needs.select.outputs.slug == 'magneto-legends'
+        shell: pwsh
+        env:
+          LIBERTY_VERSION: ${{ needs.select.outputs.version }}
+        run: |
+          & ./plugin-src/packaging/windows/test-installer.ps1 -SourceDir "build/MagnetoLegends_artefacts/Release" -InstallerPath "release-output/LIBERTY-magneto-legends-Windows-x64-v$env:LIBERTY_VERSION-UNSIGNED.exe"
       - name: Upload installer
         id: windowsInstaller
         uses: actions/upload-artifact@v4

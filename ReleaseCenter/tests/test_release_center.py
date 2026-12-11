@@ -7,7 +7,7 @@ catalog=json.loads((root/"catalog.json").read_text(encoding="utf-8"))
 wf=(root.parent/".github/workflows/liberty-release-center.yml").read_text(encoding="utf-8")
 mac=(root/"macos/sign_notarize.sh").read_text(encoding="utf-8")
 windows=(root/"windows/Liberty.iss").read_text(encoding="utf-8")
-assert set(catalog)=={"echo-86","pedal-legends","organix"}
+assert set(catalog)=={"echo-86","pedal-legends","organix","magneto-legends"}
 for slug,info in catalog.items():
     assert info["repository"].startswith("BSM1973/")
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",info["version"])
@@ -31,5 +31,10 @@ assert "needs.select.outputs.slug != 'organix'" in wf  # only excludes generic C
 window_section=wf.split("  windows-build:",1)[1]
 assert "    if: needs.select.outputs.slug != 'organix'" not in window_section
 assert 'if: needs.select.outputs.slug == \'organix\'' in window_section
-assert "inputs.plugin || 'organix'" in wf
+assert "[release magneto-legends]" in wf
+assert catalog["magneto-legends"]["repository"] == "BSM1973/Liberty-Magneto-Legends"
+assert re.fullmatch(r"[a-f0-9]{40}",catalog["magneto-legends"]["source_ref"])
+assert len(catalog["magneto-legends"]["qualification_runs"]) == 3
+assert "Require exact candidate CI approval before release" in wf
+assert wf.count("ref: ${{ needs.select.outputs.source_ref }}") == 2
 print("PASS: Release Center catalog, isolation and notarization gates")

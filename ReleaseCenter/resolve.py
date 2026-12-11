@@ -26,7 +26,13 @@ if not re.fullmatch(r"[A-Za-z0-9_-]+", slug):
 for key in ("target", "product_name", "cmake_source"):
     if "\n" in item[key] or "\r" in item[key]:
         raise SystemExit(f"Invalid new line in {key}")
+source_ref = item.get("source_ref", "main")
+if source_ref != "main" and not re.fullmatch(r"[a-f0-9]{40}", source_ref):
+    raise SystemExit("Invalid pinned source SHA")
+if item.get("qualification_runs") and version != item["version"]:
+    raise SystemExit("Pinned release version cannot be overridden")
 values = {
+    "source_ref": source_ref,
     "slug": slug,
     "repository": item["repository"],
     "product_name": item["product_name"],

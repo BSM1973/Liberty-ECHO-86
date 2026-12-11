@@ -25,5 +25,20 @@
     "version": "1.3.5",
     "juce_checkout": false,
     "standalone": false
+  },
+  "magneto-legends": {
+    "repository": "BSM1973/Liberty-Magneto-Legends",
+    "product_name": "MAGNETO LEGENDS",
+    "cmake_source": ".",
+    "target": "MagnetoLegends",
+    "version": "0.3.4",
+    "juce_checkout": false,
+    "standalone": false,
+    "source_ref": "c07fa313c1969c9f5c0c85b46e34eb067aba61a1",
+    "qualification_runs": [
+      48764932931,
+      48764932921,
+      48764932906
+    ]
   }
 }

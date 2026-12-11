@@ -89,3 +89,7 @@ désormais **deux livrables** :
 L'installateur Windows **n'a pas de signature Authenticode** : Windows peut
 afficher un avertissement SmartScreen. Les vérifications de compilation et de
 packaging ne remplacent pas un essai réel dans un DAW sur Windows.
+
+## MAGNETO LEGENDS — v0.3.4
+
+Registered for the universal AU/VST3 signed and notarized PKG and Windows x64 VST3 EXE (unsigned Authenticode). This release is pinned to source c07fa313c1969c9f5c0c85b46e34eb067aba61a1. The selection job checks the exact three successful qualification runs before compilation/signing. A commit message containing `[release magneto-legends]` triggers this product on push; other existing push selections remain ORGANIX. Manual selection is also available. No Apple secrets are copied. Source deployment minimum macOS 12.0. Actual DAW listening and realtime host qualification remain open.

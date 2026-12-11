@@ -13,7 +13,11 @@ for slug,info in catalog.items():
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",info["version"])
     assert slug in wf
 assert "actions/download-artifact@v4" in wf
-assert "needs: [select, mac-build]" in wf
+assert "mac-build:" not in wf
+assert "needs: select" in wf
+assert "NO RECOMPILATION" in (root/"resolve.py").read_text(encoding="utf-8")
+assert "inputs.build_windows == true" in wf
+assert "default: false" in wf
 assert "notarytool submit" in mac and "stapler staple" in mac
 assert 'if [[ "$status" != "Accepted" ]]' in mac
 assert "APPLE_NOTARY_APP_PASSWORD" in wf and "APPLE_P12_PASSWORD" in wf
@@ -24,7 +28,7 @@ assert catalog["organix"]["product_name"] == "Organix"
 assert catalog["organix"]["target"] == "Organix"
 assert catalog["organix"]["version"] == "1.3.5"
 assert 'on: ' in wf or "  push:" in wf
-assert "Configure Organix universal AU/VST3" in wf
+assert "Configure Organix universal AU/VST3" not in wf
 assert "Configure Organix Windows x64 VST3 + integration tests" in wf
 assert "RELEASE GATE — verify downloaded Windows installer EXE" in wf
 assert "needs.select.outputs.slug != 'organix'" in wf  # only excludes generic CMake profile, not the Windows job
@@ -38,9 +42,10 @@ assert len(catalog["magneto-legends"]["qualification_runs"]) == 3
 assert "Require exact candidate CI approval before release" in wf
 assert catalog["magneto-legends"]["macos_distribution_artifact"] == 16513031329
 assert "Import exact approved Magneto distribution" in wf
-assert "needs.mac-build.result == 'skipped'" in wf
+assert "Checkout selected public Liberty plugin" not in wf.split("  sign-notarize:",1)[1].split("  windows-build:",1)[0]
 assert "[release-center-maintenance]" in wf
 assert "bash ReleaseCenter/macos/import_magneto.sh" in wf
 assert "Configure Magneto Legends universal AU/VST3" not in wf
-assert wf.count("ref: ${{ needs.select.outputs.source_ref }}") == 2
+assert wf.count("ref: ${{ needs.select.outputs.source_ref }}") == 1
+assert "cmake" not in wf.split("  sign-notarize:",1)[1].split("  windows-build:",1)[0].lower()
 print("PASS: Release Center catalog, isolation and notarization gates")

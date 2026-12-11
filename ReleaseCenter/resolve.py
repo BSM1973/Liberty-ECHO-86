@@ -26,7 +26,9 @@ if not re.fullmatch(r"[A-Za-z0-9_-]+", slug):
 for key in ("target", "product_name", "cmake_source"):
     if "\n" in item[key] or "\r" in item[key]:
         raise SystemExit(f"Invalid new line in {key}")
-source_ref = item.get("source_ref", "main")
+if slug != "magneto-legends" or not all(item.get(k) for k in ("source_ref","qualification_runs","macos_distribution_artifact")):
+    raise SystemExit("NO RECOMPILATION: register a qualified binary and import adapter before notarization")
+source_ref = item["source_ref"]
 if source_ref != "main" and not re.fullmatch(r"[a-f0-9]{40}", source_ref):
     raise SystemExit("Invalid pinned source SHA")
 if item.get("qualification_runs") and version != item["version"]:

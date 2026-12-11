@@ -7,12 +7,17 @@ on:
         description: "Choisir le plugin Liberty"
         type: choice
         required: true
-        default: pedal-legends
+        default: magneto-legends
         options:
           - pedal-legends
           - echo-86
           - organix
           - magneto-legends
+      build_windows:
+        description: "Construire aussi un nouvel installateur Windows (uniquement si nécessaire)"
+        type: boolean
+        required: false
+        default: false
       version:
         description: "Version (vide = version du catalogue)"
         type: string
@@ -31,7 +36,7 @@ permissions:
 jobs:
   select:
     # Maintenance must not rebuild ORGANIX or submit a second notarization.
-    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[release-center-maintenance]')
+    if: github.event_name == 'workflow_dispatch' || (contains(github.event.head_commit.message, '[release magneto-legends]') && !contains(github.event.head_commit.message, '[release-center-maintenance]'))
     name: Choose an approved Liberty product
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -58,92 +63,25 @@ jobs:
       - name: Resolve approved Liberty plugin
         id: metadata
         env:
-          LIBERTY_PLUGIN: ${{ inputs.plugin || (contains(github.event.head_commit.message, '[release magneto-legends]') && 'magneto-legends' || 'organix') }}
+          LIBERTY_PLUGIN: ${{ inputs.plugin || 'magneto-legends' }}
           LIBERTY_VERSION: ${{ inputs.version || '' }}
         run: python3 ReleaseCenter/resolve.py
       - name: Require exact candidate CI approval before release
-        if: steps.metadata.outputs.slug == 'magneto-legends'
         env:
           GH_TOKEN: ${{ github.token }}
           LIBERTY_PLUGIN: ${{ steps.metadata.outputs.slug }}
         run: python3 ReleaseCenter/qualify.py
 
-  mac-build:
-    if: needs.select.outputs.slug != 'magneto-legends'
-    name: Build macOS universal AU and VST3 (NO Apple secrets)
-    runs-on: macos-15
-    needs: select
-    steps:
-      - name: Checkout Release Center scripts
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Checkout selected public Liberty plugin
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ needs.select.outputs.repository }}
-          ref: ${{ needs.select.outputs.source_ref }}
-          path: plugin-src
-          persist-credentials: false
-      - name: Checkout JUCE 8 for ECHO 86
-        if: needs.select.outputs.juce_checkout == 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: juce-framework/JUCE
-          ref: 8.0.10
-          path: .juce-sdk
-          persist-credentials: false
-      - name: Configure ECHO 86 universal
-        if: needs.select.outputs.juce_checkout == 'true'
-        run: cmake -S "plugin-src/${{ needs.select.outputs.source_dir }}" -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DJUCE_DIR="$GITHUB_WORKSPACE/.juce-sdk" -DBUILD_TESTING=ON
-      - name: Configure Organix universal AU/VST3
-        if: needs.select.outputs.slug == 'organix'
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S plugin-src -B build -DCMAKE_BUILD_TYPE=Release \
-            "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
-            -DORGANIX_BUILD_PLUGIN=ON -DBUILD_TESTING=ON
-      - name: Configure standard JUCE plugin universal
-        if: needs.select.outputs.juce_checkout != 'true' && needs.select.outputs.slug != 'organix' && needs.select.outputs.slug != 'magneto-legends'
-        run: cmake -S "plugin-src/${{ needs.select.outputs.source_dir }}" -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DPEDAL_LEGENDS_BUILD_PLUGIN=ON -DPEDAL_LEGENDS_BUILD_TESTS=ON
-      - name: Build and test
-        run: |
-          cmake --build build --config Release --parallel 3
-          ctest --test-dir build -C Release --output-on-failure
-      - name: Preserve native macOS bundles with ditto ZIP
-        env:
-          LIBERTY_PRODUCT_NAME: ${{ needs.select.outputs.product_name }}
-          LIBERTY_TARGET: ${{ needs.select.outputs.target }}
-        run: bash ReleaseCenter/macos/preserve.sh
-      - name: Upload unsigned plugin bundles for isolated signing
-        uses: actions/upload-artifact@v4
-        with:
-          name: liberty-unsigned-macos-bundles
-          path: exported-mac/*.zip
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
   sign-notarize:
     name: Apple Developer ID sign + notarize + staple (.pkg)
-    needs: [select, mac-build]
-    if: ${{ always() && needs.select.result == 'success' && (needs.mac-build.result == 'success' || (needs.select.outputs.slug == 'magneto-legends' && needs.mac-build.result == 'skipped')) }}
+    needs: select
     runs-on: macos-15
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Download validated compiled binaries
-        if: needs.select.outputs.slug != 'magneto-legends'
-        uses: actions/download-artifact@v4
-        with:
-          name: liberty-unsigned-macos-bundles
-          path: incoming
       - name: Import exact approved Magneto distribution (no Apple secrets)
-        if: needs.select.outputs.slug == 'magneto-legends'
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
@@ -152,7 +90,6 @@ jobs:
           artifact-ids: 16513031329
           path: approved-distribution
       - name: Verify and preserve exact AU/VST3 for signing (no Apple secrets)
-        if: needs.select.outputs.slug == 'magneto-legends'
         shell: bash
         env:
           LIBERTY_SOURCE_REF: ${{ needs.select.outputs.source_ref }}
@@ -209,6 +146,8 @@ jobs:
           /usr/sbin/spctl --assess --type install --verbose=2 "verified-macos/$name"
 
   windows-build:
+    # Never rebuild Windows solely for a macOS notarization request.
+    if: github.event_name == 'workflow_dispatch' && inputs.build_windows == true
     name: Windows x64 VST3 installer (.exe, unsigned)
     needs: select
     runs-on: windows-2022

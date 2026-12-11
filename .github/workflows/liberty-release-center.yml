@@ -34,7 +34,20 @@ permissions:
   actions: read
 
 jobs:
+  policy:
+    name: NO RECOMPILATION — release policy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          python3 ReleaseCenter/tests/test_release_center.py
+          bash -n ReleaseCenter/macos/import_magneto.sh
+          bash -n ReleaseCenter/macos/sign_notarize.sh
   select:
+    needs: policy
     # Maintenance must not rebuild ORGANIX or submit a second notarization.
     if: github.event_name == 'workflow_dispatch' || (contains(github.event.head_commit.message, '[release magneto-legends]') && !contains(github.event.head_commit.message, '[release-center-maintenance]'))
     name: Choose an approved Liberty product

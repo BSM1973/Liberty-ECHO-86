@@ -48,4 +48,20 @@ assert "bash ReleaseCenter/macos/import_magneto.sh" in wf
 assert "Configure Magneto Legends universal AU/VST3" not in wf
 assert wf.count("ref: ${{ needs.select.outputs.source_ref }}") == 1
 assert "cmake" not in wf.split("  sign-notarize:",1)[1].split("  windows-build:",1)[0].lower()
-print("PASS: Release Center catalog, isolation and notarization gates")
+import os
+import subprocess
+import sys
+import tempfile
+with tempfile.TemporaryDirectory() as d:
+    for slug in catalog:
+        output = Path(d)/slug
+        env = dict(os.environ, LIBERTY_PLUGIN=slug, LIBERTY_VERSION="", GITHUB_OUTPUT=str(output))
+        result = subprocess.run([sys.executable, str(root/"resolve.py")], env=env, capture_output=True, text=True)
+        if slug == "magneto-legends":
+            assert result.returncode == 0, result.stderr
+            assert "source_ref=c07fa313c1969c9f5c0c85b46e34eb067aba61a1" in output.read_text()
+        else:
+            assert result.returncode != 0 and not output.exists()
+            assert "NO RECOMPILATION" in result.stderr
+assert "needs: policy" in wf
+print("PASS: Release Center catalog, isolation, notarization and fail-closed no-recompile gates")

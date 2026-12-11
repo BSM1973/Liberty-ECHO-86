@@ -101,14 +101,32 @@ jobs:
           testers=all_data("/v1/betaGroups/"+gid+"/betaTesters",{"limit":100})
           print("Tester count:",len(testers),flush=True)
           assert len(testers)==1, "Unexpected tester count; stop without changes"
-          def associated():
-              return any(x["id"]==bid for x in all_data("/v1/betaGroups/"+gid+"/builds",{"limit":100}))
-          if associated():
-              print("Association already present; no changes.",flush=True)
+          # Preserve the existing automatic group and reuse its sole tester.
+          assert a.get("processingState")=="VALID" and a.get("expired") is False and a.get("usesNonExemptEncryption") is False, "Build not eligible"
+          assert detail.get("internalBuildState") in ("READY_FOR_BETA_TESTING","IN_BETA_TESTING"), "Not ready for internal testing"
+          tid=testers[0]["id"]
+          def contains_build(group_id):
+              return any(x["id"]==bid for x in all_data("/v1/betaGroups/"+group_id+"/builds",{"limit":100}))
+          if contains_build(gid):
+              print("CONFIRMED existing automatic group has build 2; no changes.",flush=True)
               raise SystemExit(0)
-          assert a.get("processingState")=="VALID" and a.get("expired") is False and a.get("usesNonExemptEncryption") is False, "Build not eligible or compliance unconfirmed; stop"
-          req("/v1/betaGroups/"+gid+"/relationships/builds",body={"data":[{"type":"builds","id":bid}]})
-          if not associated():
-              raise SystemExit("Apple accepted request but association not visible on readback")
-          print("CONFIRMED: existing Mini Legend 0.1.2 build 2 associated with Liberty Tests Internes.",flush=True)
+          name="Liberty Tests Internes - Manuel"
+          existing=[x for x in groups if x["attributes"].get("name")==name]
+          if existing:
+              manual=one(existing,"manual group")
+          else:
+              manual=req("/v1/betaGroups",body={"data":{"type":"betaGroups","attributes":{"name":name,"isInternalGroup":True,"hasAccessToAllBuilds":False},"relationships":{"app":{"data":{"type":"apps","id":aid}}}}})["data"]
+          mid=manual["id"]
+          assert manual["attributes"].get("isInternalGroup") is True
+          assert manual["attributes"].get("hasAccessToAllBuilds") is False
+          mt=all_data("/v1/betaGroups/"+mid+"/betaTesters",{"limit":100})
+          assert all(x["id"]==tid for x in mt), "Unexpected tester in manual group"
+          if not contains_build(mid):
+              req("/v1/builds/"+bid+"/relationships/betaGroups",body={"data":[{"type":"betaGroups","id":mid}]})
+          assert contains_build(mid), "Build association not confirmed"
+          if not mt:
+              req("/v1/betaGroups/"+mid+"/relationships/betaTesters",body={"data":[{"type":"betaTesters","id":tid}]})
+          assert any(x["id"]==tid for x in all_data("/v1/betaGroups/"+mid+"/betaTesters",{"limit":100}))
+          print("CONFIRMED: build 2 and existing tester assigned to manual internal group.",flush=True)
+          print("Final beta status:",req("/v1/builds/"+bid+"/buildBetaDetail")["data"]["attributes"].get("internalBuildState"),flush=True)
           PY

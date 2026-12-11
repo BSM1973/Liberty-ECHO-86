@@ -1,0 +1,79 @@
+name: VOCAL STUDIO — frozen RC Apple notarization
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vocal-studio-macos-notarized.yml'
+      - 'ReleaseCenter/macos/import_vocal_studio.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: liberty-vocal-studio-macos-0-9-0
+  cancel-in-progress: false
+env:
+  LIBERTY_PRODUCT_NAME: LIBERTY VOCAL STUDIO
+  LIBERTY_SLUG: vocal-studio
+  LIBERTY_VERSION: '0.9.0'
+jobs:
+  sign-notarize:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Import exact green Vocal Studio ARM64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-Vocal-Studio
+          run-id: 48823151393
+          artifact-ids: 16550151690
+          path: frozen-vocal
+      - name: Verify frozen bytes and restore executable modes (no secrets)
+        run: python3 ReleaseCenter/macos/import_vocal_studio.py
+      - name: Existing Release Center Developer ID and Apple notarization
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: bash ReleaseCenter/macos/sign_notarize.sh
+      - name: Correct architecture label and validate final package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="LIBERTY-vocal-studio-macOS-ARM64-v0.9.0-SIGNED-NOTARIZED.pkg"
+          mv "release-output/LIBERTY-vocal-studio-macOS-Universal-v0.9.0-SIGNED-NOTARIZED.pkg" "release-output/$name"
+          /usr/sbin/pkgutil --check-signature "release-output/$name"
+          /usr/bin/xcrun stapler validate "release-output/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "release-output/$name"
+          cp frozen-vocal/release-manifest.json release-output/source-manifest.json
+          (cd release-output && shasum -a 256 "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        id: published
+        with:
+          name: LIBERTY-vocal-studio-macOS-ARM64-v0.9.0-SIGNED-NOTARIZED
+          path: release-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.published.outputs.artifact-id }}
+          path: verified-macos
+          merge-multiple: true
+      - name: Validate downloaded final installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="LIBERTY-vocal-studio-macOS-ARM64-v0.9.0-SIGNED-NOTARIZED.pkg"
+          cmp "release-output/$name" "verified-macos/$name"
+          (cd verified-macos && shasum -a 256 -c "$name.sha256")
+          /usr/sbin/pkgutil --check-signature "verified-macos/$name"
+          /usr/bin/xcrun stapler validate "verified-macos/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "verified-macos/$name"

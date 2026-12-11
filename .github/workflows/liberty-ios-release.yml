@@ -1,5 +1,5 @@
 name: LIBERTY RELEASE CENTER - iOS AUv3 and TestFlight
-run-name: Liberty iOS - ${{ inputs.product || 'love-eq' }} - ${{ inputs.mode || 'diagnostic' }}
+run-name: Liberty iOS - ${{ inputs.product || 'mini-legend' }} - ${{ inputs.mode || 'diagnostic' }}
 on:
   push:
     branches: [main]
@@ -27,7 +27,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: liberty-ios-${{ inputs.product || 'love-eq' }}
+  group: liberty-ios-${{ inputs.product || 'mini-legend' }}
   cancel-in-progress: false
 jobs:
   resolve:
@@ -49,13 +49,13 @@ jobs:
       - id: product
         name: Resolve trusted pinned product
         env:
-          PRODUCT: ${{ inputs.product || 'love-eq' }}
+          PRODUCT: ${{ inputs.product || 'mini-legend' }}
           BUILD_NUMBER: ${{ inputs.build_number || '1' }}
         run: python3 ReleaseCenter/ios/resolve_product.py
   diagnostic:
     name: Compile and verify AUv3 without Apple secrets
     needs: resolve
-    runs-on: macos-15
+    runs-on: ${{ needs.resolve.outputs.product == 'mini-legend' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 60
     env:
       TARGET: ${{ needs.resolve.outputs.target }}
@@ -71,6 +71,11 @@ jobs:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
           path: plugin-src
+      - uses: actions/checkout@v4
+        if: needs.resolve.outputs.product == 'mini-legend'
+        with:
+          persist-credentials: false
+          path: release-center
       - name: Select installed Xcode with iOS SDK 26+
         shell: bash
         run: |
@@ -117,7 +122,12 @@ jobs:
           xcodebuild -version
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           [[ "${sdk%%.*}" -ge 26 ]] || { echo "::error::Select Xcode 26 or newer"; exit 1; }
-          bash -n plugin-src/scripts/ios_testflight.sh
+          if [[ "$TARGET" == LibertyMiniLegend ]]; then
+            bash -n release-center/ReleaseCenter/ios/mini_legend_testflight.sh
+            bash -n plugin-src/ios/scripts/prepare_testflight.sh
+          else
+            bash -n plugin-src/scripts/ios_testflight.sh
+          fi
       - name: Check mobile layout geometry (when provided)
         shell: bash
         run: |
@@ -142,6 +152,7 @@ jobs:
           build-native-qc/Release/loveeq_processor_qc | tee report/native-processor.txt
           printf '%s\n' 'Native processor tests do not qualify iOS hosts, device CPU/memory/energy, or real touch gestures.' > report/QC-scope.txt
       - name: Build unsigned application and AUv3
+        if: needs.resolve.outputs.product == 'love-eq'
         shell: bash
         run: |
           set -euo pipefail
@@ -153,6 +164,7 @@ jobs:
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO
           cmake --build build-ios --config Release --target "${TARGET}_AUv3" "${TARGET}_Standalone" --parallel 3
       - name: Verify embedded extension and report actual Apple identifiers
+        if: needs.resolve.outputs.product == 'love-eq'
         shell: bash
         run: |
           set -euo pipefail
@@ -183,6 +195,19 @@ jobs:
           done
           printf '%s\n' "$SOURCE_SHA" > report/source-sha.txt
           printf '%s\n' 'Unsigned diagnostic; not an installable IPA.' > report/README.txt
+      - name: Mini Legend unsigned diagnostic
+        if: needs.resolve.outputs.product == 'mini-legend'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v xcodegen || brew install xcodegen
+          (cd plugin-src && bash ios/scripts/prepare_testflight.sh)
+          xcodebuild -project plugin-src/ios/LibertyMiniLegend.xcodeproj -scheme LibertyMiniLegend -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/mini-legend-diagnostic" CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" build
+          app="$RUNNER_TEMP/mini-legend-diagnostic/Build/Products/Release-iphoneos/LibertyMiniLegend.app"
+          mkdir -p report
+          python3 release-center/ReleaseCenter/ios/verify_mini_legend.py "$app" "$BUILD_NUMBER" unsigned | tee report/identifiers.txt
+          printf '%s\n' "$SOURCE_SHA" > report/source-sha.txt
+          printf '%s\n' 'Unsigned diagnostic; not an installable IPA.' > report/README.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ needs.resolve.outputs.product }}-iOS-diagnostic
@@ -192,7 +217,7 @@ jobs:
     name: Apple Distribution - signed IPA and optional TestFlight
     needs: [resolve, diagnostic]
     if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'signed-ipa' || inputs.mode == 'testflight')
-    runs-on: macos-15
+    runs-on: ${{ needs.resolve.outputs.product == 'mini-legend' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 90
     environment: ${{ needs.resolve.outputs.environment }}
     steps:
@@ -202,6 +227,11 @@ jobs:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
           path: plugin-src
+      - uses: actions/checkout@v4
+        if: needs.resolve.outputs.product == 'mini-legend'
+        with:
+          persist-credentials: false
+          path: release-center
       - name: Select installed Xcode with iOS SDK 26+
         shell: bash
         run: |
@@ -249,6 +279,14 @@ jobs:
           test "$(git -C plugin-src rev-parse HEAD)" = "$SOURCE_SHA"
           sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           [[ "${sdk%%.*}" -ge 26 ]]
+      - name: Prepare Mini Legend project without signing secrets
+        if: needs.resolve.outputs.product == 'mini-legend'
+        working-directory: plugin-src
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v xcodegen || brew install xcodegen
+          bash ios/scripts/prepare_testflight.sh
       - name: Archive and export with iOS-only signing secrets
         working-directory: plugin-src
         shell: bash
@@ -268,7 +306,11 @@ jobs:
           for v in TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY IOS_P12 IOS_P12_PASSWORD IOS_APP_PROFILE IOS_AUV3_PROFILE; do
             [[ -n "${!v}" ]] || { echo "::error::Missing iOS signing secret: $v"; exit 1; }
           done
-          bash scripts/ios_testflight.sh
+          if [[ "${{ needs.resolve.outputs.product }}" == mini-legend ]]; then
+            bash ../release-center/ReleaseCenter/ios/mini_legend_testflight.sh
+          else
+            bash scripts/ios_testflight.sh
+          fi
           cd ios-distribution
           shasum -a 256 ./*.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4

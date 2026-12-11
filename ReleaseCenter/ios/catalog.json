@@ -10,6 +10,16 @@
       "bundle_id": "com.libertymusicsoftware.loveeq",
       "environment": "ios-love-eq",
       "minimum_ios": "16.0"
+    },
+    "mini-legend": {
+      "repository": "BSM1973/Liberty-Mini-Legend-MPC",
+      "sha": "365ff9373f52229ac0123d20d85086f5cc870bb6",
+      "name": "Liberty Mini Legend",
+      "version": "0.1.2",
+      "target": "LibertyMiniLegend",
+      "bundle_id": "com.libertymusicsoftware.minilegend",
+      "environment": "ios-mini-legend",
+      "minimum_ios": "16.0"
     }
   }
 }

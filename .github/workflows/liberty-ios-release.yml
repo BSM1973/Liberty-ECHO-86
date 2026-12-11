@@ -314,6 +314,7 @@ jobs:
           cd ios-distribution
           shasum -a 256 ./*.ipa > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
+        if: ${{ always() && (success() || (needs.resolve.outputs.product == 'mini-legend' && hashFiles('plugin-src/ios-distribution/*.ipa') != '')) }}
         with:
           name: ${{ needs.resolve.outputs.product }}-v${{ needs.resolve.outputs.version }}-build${{ inputs.build_number }}-iOS-signed-IPA
           path: |

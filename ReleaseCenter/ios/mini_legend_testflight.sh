@@ -89,6 +89,7 @@ PY
 xcodebuild -exportArchive -archivePath "$archive" -exportPath "$PWD/ios-distribution" -exportOptionsPlist "$options"
 ipa=$(find ios-distribution -maxdepth 1 -name '*.ipa' -print -quit)
 test -n "$ipa"
+(cd ios-distribution && shasum -a 256 ./*.ipa > SHA256SUMS.txt)
 if [[ "${UPLOAD:-false}" == true ]]; then
     # Export/upload the existing archive; do not rebuild. Internal beta only.
     python3 - "$options" <<'PY'

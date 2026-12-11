@@ -35,3 +35,11 @@ assert e["NSExtensionPrincipalClass"]=="MiniLegendFactory"
 c=e["NSExtensionAttributes"]["AudioComponents"][0]
 assert (c["type"],c["subtype"],c["manufacturer"])==("aumu","LMlg","LbMS")
 print("PASS Mini Legend bundle checks")
+
+# Prevent repeat of App Store Connect rejection 90474 in either diagnostic
+# or signed archive. Explicit arrays required, not a string.
+orientations={"UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown",
+              "UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"}
+for key in ("UISupportedInterfaceOrientations","UISupportedInterfaceOrientations~ipad"):
+    assert isinstance(a.get(key),list) and set(a[key])==orientations, "Missing orientations: "+key
+print("PASS Apple upload orientation preflight 90474")

@@ -1,4 +1,4 @@
-name: Mini Legend - one-time TestFlight association recovery
+name: Mini Legend - one-time TestFlight invitation recovery
 on:
   push:
     branches: [main]
@@ -6,12 +6,12 @@ on:
       - '.github/workflows/mini-legend-testflight-association-once.yml'
 permissions: {}
 jobs:
-  associate-existing-build:
+  verify-and-invite:
     runs-on: ubuntu-latest
     environment: ios-mini-legend
     timeout-minutes: 5
     steps:
-      - name: Inspect Apple state and associate only existing build 2 to existing internal group
+      - name: Verify existing internal association and request one invitation
         env:
           ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
@@ -101,32 +101,23 @@ jobs:
           testers=all_data("/v1/betaGroups/"+gid+"/betaTesters",{"limit":100})
           print("Tester count:",len(testers),flush=True)
           assert len(testers)==1, "Unexpected tester count; stop without changes"
-          # Preserve the existing automatic group and reuse its sole tester.
-          assert a.get("processingState")=="VALID" and a.get("expired") is False and a.get("usesNonExemptEncryption") is False, "Build not eligible"
-          assert detail.get("internalBuildState") in ("READY_FOR_BETA_TESTING","IN_BETA_TESTING"), "Not ready for internal testing"
-          tid=testers[0]["id"]
-          def contains_build(group_id):
-              return any(x["id"]==bid for x in all_data("/v1/betaGroups/"+group_id+"/builds",{"limit":100}))
-          if contains_build(gid):
-              print("CONFIRMED existing automatic group has build 2; no changes.",flush=True)
-              raise SystemExit(0)
-          name="Liberty Tests Internes - Manuel"
-          existing=[x for x in groups if x["attributes"].get("name")==name]
-          if existing:
-              manual=one(existing,"manual group")
-          else:
-              manual=req("/v1/betaGroups",body={"data":{"type":"betaGroups","attributes":{"name":name,"isInternalGroup":True,"hasAccessToAllBuilds":False},"relationships":{"app":{"data":{"type":"apps","id":aid}}}}})["data"]
+          # No build/group changes: verify the manual group and send one invitation.
+          manual=one([x for x in groups if x["attributes"].get("name")=="Liberty Tests Internes - Manuel" and x["attributes"].get("isInternalGroup") is True],"manual group")
           mid=manual["id"]
-          assert manual["attributes"].get("isInternalGroup") is True
-          assert manual["attributes"].get("hasAccessToAllBuilds") is False
+          assert any(x["id"]==bid for x in all_data("/v1/betaGroups/"+mid+"/builds",{"limit":100})), "Missing build association"
           mt=all_data("/v1/betaGroups/"+mid+"/betaTesters",{"limit":100})
-          assert all(x["id"]==tid for x in mt), "Unexpected tester in manual group"
-          if not contains_build(mid):
-              req("/v1/builds/"+bid+"/relationships/betaGroups",body={"data":[{"type":"betaGroups","id":mid}]})
-          assert contains_build(mid), "Build association not confirmed"
-          if not mt:
-              req("/v1/betaGroups/"+mid+"/relationships/betaTesters",body={"data":[{"type":"betaTesters","id":tid}]})
-          assert any(x["id"]==tid for x in all_data("/v1/betaGroups/"+mid+"/betaTesters",{"limit":100}))
-          print("CONFIRMED: build 2 and existing tester assigned to manual internal group.",flush=True)
-          print("Final beta status:",req("/v1/builds/"+bid+"/buildBetaDetail")["data"]["attributes"].get("internalBuildState"),flush=True)
+          tester=one(mt,"manual group tester")
+          assert tester["id"]==testers[0]["id"], "Different tester; stop"
+          tid=tester["id"]
+          assert detail.get("internalBuildState")=="IN_BETA_TESTING", "Not in beta testing"
+          ta=req("/v1/betaTesters/"+tid)["data"]["attributes"]
+          print("Tester status:",{k:ta.get(k) for k in ("state","betaTesterState","inviteType")},flush=True)
+          state=ta.get("state") or ta.get("betaTesterState")
+          if state in ("ACCEPTED","INSTALLED","TESTING","DELETED"):
+              print("No invitation sent because tester state is",state,flush=True)
+          else:
+              req("/v1/betaTesterInvitations",body={"data":{"type":"betaTesterInvitations","relationships":{"app":{"data":{"type":"apps","id":aid}},"betaTester":{"data":{"type":"betaTesters","id":tid}}}}})
+              print("CONFIRMED Apple accepted a fresh invitation request for existing Mini Legend tester.",flush=True)
+              tb=req("/v1/betaTesters/"+tid)["data"]["attributes"]
+              print("Tester status after invitation:",{k:tb.get(k) for k in ("state","betaTesterState","inviteType")},flush=True)
           PY

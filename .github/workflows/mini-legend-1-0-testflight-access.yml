@@ -1,0 +1,128 @@
+name: Mini Legend 1.0 - verify internal TestFlight access
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mini-legend-1-0-testflight-access.yml'
+permissions: {}
+jobs:
+  verify-and-invite:
+    runs-on: ubuntu-latest
+    environment: ios-mini-legend
+    timeout-minutes: 8
+    steps:
+      - name: Verify normal build 3, associate existing group and request one invitation
+        env:
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile, time
+          import urllib.request, urllib.parse, urllib.error
+          
+          def b64(b):
+              return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+          def enc(obj):
+              return b64(json.dumps(obj,separators=(",",":")).encode())
+          now=int(time.time())
+          unsigned=enc({"alg":"ES256","kid":os.environ["ASC_KEY_ID"],"typ":"JWT"})+"."+enc({"iss":os.environ["ASC_ISSUER_ID"],"iat":now,"exp":now+600,"aud":"appstoreconnect-v1"})
+          with tempfile.TemporaryDirectory() as d:
+              p=os.path.join(d,"key.p8")
+              with os.fdopen(os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:
+                  f.write(os.environ.pop("ASC_KEY")+"\n")
+              der=subprocess.check_output(["openssl","dgst","-sha256","-sign",p],input=unsigned.encode())
+          assert der[0]==0x30 and der[1]==len(der)-2
+          i=2
+          parts=[]
+          for _ in range(2):
+              assert der[i]==2
+              n=der[i+1]
+              parts.append(int.from_bytes(der[i+2:i+2+n],"big").to_bytes(32,"big"))
+              i+=2+n
+          assert i==len(der)
+          token=unsigned+"."+b64(b"".join(parts))
+          base="https://api.appstoreconnect.apple.com"
+          def req(path,params=None,body=None):
+              url=base+path if path.startswith("/") else path
+              if not url.startswith(base+"/v1/"):
+                  raise RuntimeError("Unexpected API URL")
+              if params:
+                  url+="?"+urllib.parse.urlencode(params)
+              q=urllib.request.Request(url,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/json"},data=json.dumps(body).encode() if body is not None else None,method="POST" if body is not None else "GET")
+              try:
+                  with urllib.request.urlopen(q,timeout=30) as resp:
+                      print(q.method,path.split("?")[0],"HTTP",resp.status,flush=True)
+                      data=resp.read()
+                      return json.loads(data) if data else {}
+              except urllib.error.HTTPError as e:
+                  print(q.method,path.split("?")[0],"HTTP",e.code,flush=True)
+                  try:
+                      for err in json.loads(e.read()).get("errors",[]):
+                          print("Apple:",err.get("code"),err.get("title"),err.get("detail"),flush=True)
+                  except (ValueError,TypeError):
+                      pass
+                  raise SystemExit(1)
+          def all_data(path,params=None):
+              result=[]
+              while path:
+                  page=req(path,params)
+                  result+=page["data"]
+                  path=page.get("links",{}).get("next")
+                  params=None
+              return result
+          def one(items,desc):
+              if len(items)!=1:
+                  raise SystemExit("Expected exactly one "+desc+", got "+str(len(items)))
+              return items[0]
+          
+          apps=all_data("/v1/apps",{"filter[bundleId]":"com.libertymusicsoftware.minilegend","limit":10})
+          app=one([a for a in apps if a["attributes"]["bundleId"]=="com.libertymusicsoftware.minilegend"],"Mini Legend app")
+          aid=app["id"]
+          assert aid=="6846105728", "Unexpected app ID"
+          # Read Apple state for normal distribution build only. Reuse existing group and tester.
+          matches=[]
+          for attempt in range(13):
+              builds=all_data("/v1/builds",{"filter[app]":aid,"filter[version]":"3","limit":20})
+              matches=[]
+              for b in builds:
+                  pv=req("/v1/builds/"+b["id"]+"/preReleaseVersion")["data"]["attributes"]
+                  if pv["version"]=="1.0" and pv["platform"]=="IOS":
+                      matches.append(b)
+              if len(matches)==1 and matches[0]["attributes"].get("processingState")=="VALID":
+                  break
+              if len(matches)>1:
+                  raise SystemExit("Ambiguous build; stop")
+              if attempt==12:
+                  raise SystemExit("Apple processing not complete; no changes made")
+              time.sleep(20)
+          b=one(matches,"iOS 1.0 build 3")
+          bid=b["id"]
+          a=b["attributes"]
+          print("Build:",{k:a.get(k) for k in ("version","processingState","expired","usesNonExemptEncryption","buildAudienceType")},flush=True)
+          assert a.get("processingState")=="VALID" and a.get("expired") is False and a.get("usesNonExemptEncryption") is False
+          assert a.get("buildAudienceType")!="INTERNAL_ONLY", "Unexpected internal-only build"
+          detail=req("/v1/builds/"+bid+"/buildBetaDetail")["data"]["attributes"]
+          print("Beta status:",{k:detail.get(k) for k in ("internalBuildState","externalBuildState")},flush=True)
+          assert detail.get("internalBuildState") in ("READY_FOR_BETA_TESTING","IN_BETA_TESTING"), "Not ready for internal tests"
+          groups=all_data("/v1/apps/"+aid+"/betaGroups",{"limit":100})
+          manual=one([g for g in groups if g["attributes"].get("name")=="Liberty Tests Internes - Manuel" and g["attributes"].get("isInternalGroup") is True and g["attributes"].get("hasAccessToAllBuilds") is False],"existing manual group")
+          mid=manual["id"]
+          testers=all_data("/v1/betaGroups/"+mid+"/betaTesters",{"limit":100})
+          tester=one(testers,"existing tester")
+          tid=tester["id"]
+          assert tid=="a7345c3d-0a16-4ded-b705-75148668d0e6", "Unexpected tester"
+          def has_build(gid):
+              return any(x["id"]==bid for x in all_data("/v1/betaGroups/"+gid+"/builds",{"limit":100}))
+          if not has_build(mid):
+              req("/v1/builds/"+bid+"/relationships/betaGroups",body={"data":[{"type":"betaGroups","id":mid}]})
+          assert has_build(mid), "Association not verified"
+          print("CONFIRMED normal build 1.0 (3) in existing manual internal group.",flush=True)
+          detail=req("/v1/builds/"+bid+"/buildBetaDetail")["data"]["attributes"]
+          print("Final beta status:",detail.get("internalBuildState"),flush=True)
+          # One invitation request only, not repeated. Apple decides tester eligibility.
+          req("/v1/betaTesterInvitations",body={"data":{"type":"betaTesterInvitations","relationships":{"app":{"data":{"type":"apps","id":aid}},"betaTester":{"data":{"type":"betaTesters","id":tid}}}}})
+          print("CONFIRMED Apple accepted invitation request.",flush=True)
+          PY

@@ -32,6 +32,7 @@ jobs:
           run-id: 48823151393
           artifact-ids: 16550151690
           path: frozen-vocal
+          merge-multiple: true
       - name: Verify frozen bytes and restore executable modes (no secrets)
         run: python3 ReleaseCenter/macos/import_vocal_studio.py
       - name: Existing Release Center Developer ID and Apple notarization

@@ -1,0 +1,258 @@
+name: Mini Legend iOS - physical launch recovery 1.0 build 4
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mini-legend-launch-recovery-build4.yml'
+permissions:
+  contents: read
+concurrency:
+  group: liberty-ios-mini-legend
+  cancel-in-progress: false
+jobs:
+  qualify-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Require all seven product CI jobs green on exact recovery commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, time, urllib.request
+          base="https://api.github.com/repos/BSM1973/Liberty-Mini-Legend-MPC/actions/runs/48846763627"
+          sha="e42c3165318840e41df0565c82f8ae166141421b"
+          def get(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={"Accept":"application/vnd.github+json","User-Agent":"Liberty-Release-Center"}),timeout=30) as r:
+                  return json.load(r)
+          for attempt in range(50):
+              run=get(base)
+              assert run["head_sha"]==sha
+              print("Qualification:",run["status"],run["conclusion"],flush=True)
+              if run["status"]=="completed":
+                  assert run["conclusion"]=="success", "Source qualification failed; no upload"
+                  jobs=get(base+"/jobs?per_page=100")["jobs"]
+                  expected={"qualify ("+x+")" for x in ("native-regression","native-multi","device","simulator","simulator-8","simulator-fade10","simulator-ipad")}
+                  assert {j["name"] for j in jobs}==expected
+                  assert all(j["conclusion"]=="success" for j in jobs)
+                  print("All seven qualification jobs passed.",flush=True)
+                  break
+              if attempt==49:
+                  raise SystemExit("Qualification not complete; no upload")
+              time.sleep(60)
+          PY
+  commercial-candidate:
+    needs: qualify-source
+    runs-on: macos-26
+    environment: ios-mini-legend
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: release-center
+      - uses: actions/checkout@v4
+        with:
+          repository: BSM1973/Liberty-Mini-Legend-MPC
+          ref: e42c3165318840e41df0565c82f8ae166141421b
+          persist-credentials: false
+          path: plugin-src
+      - name: Select installed Xcode with iOS SDK 26+
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, os, plistlib, re, subprocess, sys
+          candidates = []
+          for app in glob.glob("/Applications/Xcode*.app"):
+              developer = app + "/Contents/Developer"
+              try:
+                  with open(app + "/Contents/Info.plist", "rb") as f:
+                      version = plistlib.load(f)["CFBundleShortVersionString"]
+                  if not re.fullmatch(r"\d+(?:\.\d+)*", version):
+                      continue
+                  if re.search(r"beta|preview|\bRC\b", app, re.I):
+                      continue
+                  parsed = tuple(map(int, version.split(".")))
+                  if parsed[0] < 26:
+                      continue
+                  env = dict(os.environ, DEVELOPER_DIR=developer)
+                  sdk = subprocess.check_output(["/usr/bin/xcrun", "--sdk", "iphoneos", "--show-sdk-version"], env=env, text=True, stderr=subprocess.DEVNULL).strip()
+                  if int(sdk.split(".")[0]) >= 26:
+                      candidates.append((parsed, developer, sdk))
+              except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+                  continue
+          if not candidates:
+              print("::error::No installed stable Xcode 26+ with iPhoneOS SDK 26+")
+              print("Installed paths:", glob.glob("/Applications/Xcode*.app"))
+              sys.exit(1)
+          _, developer, sdk = max(candidates)
+          print("Selected", developer, "iPhoneOS SDK", sdk)
+          subprocess.run(["sudo", "xcode-select", "--switch", developer], check=True)
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write("DEVELOPER_DIR=" + developer + "\n")
+          env = dict(os.environ, DEVELOPER_DIR=developer)
+          subprocess.run(["/usr/bin/xcodebuild", "-version"], env=env, check=True)
+          subprocess.run(["/usr/bin/xcrun", "--sdk", "iphoneos", "--show-sdk-version"], env=env, check=True)
+          PY
+      - name: Prepare the already qualified source
+        working-directory: plugin-src
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e42c3165318840e41df0565c82f8ae166141421b
+          command -v xcodegen || brew install xcodegen
+          bash ios/scripts/prepare_testflight.sh
+          bash -n ../release-center/ReleaseCenter/ios/mini_legend_testflight.sh
+      - name: Archive once, verify, export and upload normal App Store candidate
+        working-directory: plugin-src
+        shell: bash
+        env:
+          TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_P12: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_PROFILE: ${{ secrets.IOS_APP_PROFILE_BASE64 }}
+          IOS_AUV3_PROFILE: ${{ secrets.IOS_AUV3_PROFILE_BASE64 }}
+          MARKETING_VERSION: "1.0"
+          BUILD_NUMBER: "4"
+          INTERNAL_ONLY: "false"
+          UPLOAD: "true"
+        run: |
+          set -euo pipefail
+          # Identical source to the previously declared non-exempt-encryption=false build.
+          # Carry that confirmed declaration forward, only for this exact pinned source.
+          /usr/libexec/PlistBuddy -c 'Add :ITSAppUsesNonExemptEncryption bool false' ios/App/Info.plist
+          bash ../release-center/ReleaseCenter/ios/mini_legend_testflight.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && hashFiles('plugin-src/ios-distribution/*.ipa') != '' }}
+        with:
+          name: mini-legend-v1.0-build4-iOS-signed-IPA
+          path: |
+            plugin-src/ios-distribution/*.ipa
+            plugin-src/ios-distribution/build-info.txt
+            plugin-src/ios-distribution/SHA256SUMS.txt
+          if-no-files-found: error
+
+  verify-testflight-access:
+    needs: commercial-candidate
+    runs-on: ubuntu-latest
+    environment: ios-mini-legend
+    timeout-minutes: 15
+    steps:
+      - name: Verify normal build 4 and existing internal access
+        env:
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile, time
+          import urllib.request, urllib.parse, urllib.error
+          
+          def b64(b):
+              return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+          def enc(obj):
+              return b64(json.dumps(obj,separators=(",",":")).encode())
+          now=int(time.time())
+          unsigned=enc({"alg":"ES256","kid":os.environ["ASC_KEY_ID"],"typ":"JWT"})+"."+enc({"iss":os.environ["ASC_ISSUER_ID"],"iat":now,"exp":now+600,"aud":"appstoreconnect-v1"})
+          with tempfile.TemporaryDirectory() as d:
+              p=os.path.join(d,"key.p8")
+              with os.fdopen(os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:
+                  f.write(os.environ.pop("ASC_KEY")+"\n")
+              der=subprocess.check_output(["openssl","dgst","-sha256","-sign",p],input=unsigned.encode())
+          assert der[0]==0x30 and der[1]==len(der)-2
+          i=2
+          parts=[]
+          for _ in range(2):
+              assert der[i]==2
+              n=der[i+1]
+              parts.append(int.from_bytes(der[i+2:i+2+n],"big").to_bytes(32,"big"))
+              i+=2+n
+          assert i==len(der)
+          token=unsigned+"."+b64(b"".join(parts))
+          base="https://api.appstoreconnect.apple.com"
+          def req(path,params=None,body=None):
+              url=base+path if path.startswith("/") else path
+              if not url.startswith(base+"/v1/"):
+                  raise RuntimeError("Unexpected API URL")
+              if params:
+                  url+="?"+urllib.parse.urlencode(params)
+              q=urllib.request.Request(url,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/json"},data=json.dumps(body).encode() if body is not None else None,method="POST" if body is not None else "GET")
+              try:
+                  with urllib.request.urlopen(q,timeout=30) as resp:
+                      print(q.method,path.split("?")[0],"HTTP",resp.status,flush=True)
+                      data=resp.read()
+                      return json.loads(data) if data else {}
+              except urllib.error.HTTPError as e:
+                  print(q.method,path.split("?")[0],"HTTP",e.code,flush=True)
+                  try:
+                      for err in json.loads(e.read()).get("errors",[]):
+                          print("Apple:",err.get("code"),err.get("title"),err.get("detail"),flush=True)
+                  except (ValueError,TypeError):
+                      pass
+                  raise SystemExit(1)
+          def all_data(path,params=None):
+              result=[]
+              while path:
+                  page=req(path,params)
+                  result+=page["data"]
+                  path=page.get("links",{}).get("next")
+                  params=None
+              return result
+          def one(items,desc):
+              if len(items)!=1:
+                  raise SystemExit("Expected exactly one "+desc+", got "+str(len(items)))
+              return items[0]
+          
+          apps=all_data("/v1/apps",{"filter[bundleId]":"com.libertymusicsoftware.minilegend","limit":10})
+          app=one([a for a in apps if a["attributes"]["bundleId"]=="com.libertymusicsoftware.minilegend"],"Mini Legend app")
+          aid=app["id"]
+          assert aid=="6846105728", "Unexpected app ID"
+          # Read Apple state for normal distribution build only. Reuse existing group and tester.
+          matches=[]
+          for attempt in range(25):
+              builds=all_data("/v1/builds",{"filter[app]":aid,"filter[version]":"4","limit":20})
+              matches=[]
+              for b in builds:
+                  pv=req("/v1/builds/"+b["id"]+"/preReleaseVersion")["data"]["attributes"]
+                  if pv["version"]=="1.0" and pv["platform"]=="IOS":
+                      matches.append(b)
+              if len(matches)==1 and matches[0]["attributes"].get("processingState")=="VALID":
+                  break
+              if len(matches)>1:
+                  raise SystemExit("Ambiguous build; stop")
+              if attempt==24:
+                  raise SystemExit("Apple processing not complete; no changes made")
+              time.sleep(20)
+          b=one(matches,"iOS 1.0 build 4")
+          bid=b["id"]
+          a=b["attributes"]
+          print("Build:",{k:a.get(k) for k in ("version","processingState","expired","usesNonExemptEncryption","buildAudienceType")},flush=True)
+          assert a.get("processingState")=="VALID" and a.get("expired") is False and a.get("usesNonExemptEncryption") is False
+          assert a.get("buildAudienceType")!="INTERNAL_ONLY", "Unexpected internal-only build"
+          detail=req("/v1/builds/"+bid+"/buildBetaDetail")["data"]["attributes"]
+          print("Beta status:",{k:detail.get(k) for k in ("internalBuildState","externalBuildState")},flush=True)
+          assert detail.get("internalBuildState") in ("READY_FOR_BETA_TESTING","IN_BETA_TESTING"), "Not ready for internal tests"
+          groups=all_data("/v1/apps/"+aid+"/betaGroups",{"limit":100})
+          manual=one([g for g in groups if g["attributes"].get("name")=="Liberty Tests Internes - Manuel" and g["attributes"].get("isInternalGroup") is True and g["attributes"].get("hasAccessToAllBuilds") is False],"existing manual group")
+          mid=manual["id"]
+          testers=all_data("/v1/betaGroups/"+mid+"/betaTesters",{"limit":100})
+          tester=one(testers,"existing tester")
+          tid=tester["id"]
+          assert tid=="a7345c3d-0a16-4ded-b705-75148668d0e6", "Unexpected tester"
+          def has_build(gid):
+              return any(x["id"]==bid for x in all_data("/v1/betaGroups/"+gid+"/builds",{"limit":100}))
+          if not has_build(mid):
+              req("/v1/builds/"+bid+"/relationships/betaGroups",body={"data":[{"type":"betaGroups","id":mid}]})
+          assert has_build(mid), "Association not verified"
+          print("CONFIRMED normal build 1.0 (4) in existing manual internal group.",flush=True)
+          detail=req("/v1/builds/"+bid+"/buildBetaDetail")["data"]["attributes"]
+          print("Final beta status:",detail.get("internalBuildState"),flush=True)
+          assert detail.get("internalBuildState")=="IN_BETA_TESTING", "Beta association not yet active"
+          print("CONFIRMED build 4 available to existing internal group; installation on physical phone unverified.",flush=True)
+          PY

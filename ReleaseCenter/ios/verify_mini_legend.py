@@ -2,6 +2,7 @@ import pathlib, plistlib, subprocess, sys
 app=pathlib.Path(sys.argv[1])
 build=sys.argv[2]
 signed=sys.argv[3]=="signed"
+version=sys.argv[4] if len(sys.argv)>4 else "0.1.2"
 ext=app/"PlugIns/MiniLegendAU.appex"
 group="group.com.libertymusicsoftware.minilegend"
 def load(p):
@@ -9,7 +10,7 @@ def load(p):
 for bundle,identifier in ((app,"com.libertymusicsoftware.minilegend"),(ext,"com.libertymusicsoftware.minilegend.auv3")):
     p=load(bundle/"Info.plist")
     assert p["CFBundleIdentifier"]==identifier
-    assert p["CFBundleShortVersionString"]=="0.1.2" and p["CFBundleVersion"]==build
+    assert p["CFBundleShortVersionString"]==version and p["CFBundleVersion"]==build
     assert p["MinimumOSVersion"]=="16.0" and set(p["UIDeviceFamily"])=={1,2}
     subprocess.run(["xcrun","lipo",str(bundle/p["CFBundleExecutable"]),"-verify_arch","arm64"],check=True)
     m=load(bundle/"PrivacyInfo.xcprivacy")
@@ -25,7 +26,7 @@ for bundle,identifier in ((app,"com.libertymusicsoftware.minilegend"),(ext,"com.
         assert actual["application-identifier"]==ent["application-identifier"]
     else:
         assert not (bundle/"embedded.mobileprovision").exists()
-    print(identifier,"0.1.2",build)
+    print(identifier,version,build)
 a=load(app/"Info.plist")
 assert (app/"Assets.car").is_file()
 assert a["CFBundleIcons"]["CFBundlePrimaryIcon"].get("CFBundleIconName")=="AppIcon" or a["CFBundleIcons"]["CFBundlePrimaryIcon"].get("CFBundleIconFiles")

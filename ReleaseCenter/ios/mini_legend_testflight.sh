@@ -4,6 +4,10 @@ set -euo pipefail
 umask 077
 : "${TEAM_ID:?}" "${ASC_KEY_ID:?}" "${ASC_ISSUER_ID:?}" "${ASC_KEY:?}" "${IOS_P12:?}" "${IOS_P12_PASSWORD:?}" "${IOS_APP_PROFILE:?}" "${IOS_AUV3_PROFILE:?}" "${BUILD_NUMBER:?}"
 [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]]
+MARKETING_VERSION="${MARKETING_VERSION:-0.1.2}"
+INTERNAL_ONLY="${INTERNAL_ONLY:-true}"
+[[ "$MARKETING_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+[[ "$INTERNAL_ONLY" == true || "$INTERNAL_ONLY" == false ]]
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 keydir=$(mktemp -d)
 keychain="$keydir/signing.keychain-db"
@@ -72,10 +76,10 @@ PY
 (cd ios && xcodegen generate)
 archive="$PWD/build-ios-release/Mini-Legend.xcarchive"
 mkdir -p build-ios-release ios-distribution
-xcodebuild -project ios/LibertyMiniLegend.xcodeproj -scheme LibertyMiniLegend -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" archive
+xcodebuild -project ios/LibertyMiniLegend.xcodeproj -scheme LibertyMiniLegend -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" MARKETING_VERSION="$MARKETING_VERSION" archive
 app="$archive/Products/Applications/LibertyMiniLegend.app"
 codesign --verify --deep --strict "$app"
-python3 "$TOOLS/verify_mini_legend.py" "$app" "$BUILD_NUMBER" signed > ios-distribution/build-info.txt
+python3 "$TOOLS/verify_mini_legend.py" "$app" "$BUILD_NUMBER" signed "$MARKETING_VERSION" > ios-distribution/build-info.txt
 options="$keydir/ExportOptions.plist"
 python3 - "$options" "$keydir" "$TEAM_ID" <<'PY'
 import pathlib,plistlib,sys
@@ -91,13 +95,13 @@ ipa=$(find ios-distribution -maxdepth 1 -name '*.ipa' -print -quit)
 test -n "$ipa"
 (cd ios-distribution && shasum -a 256 ./*.ipa > SHA256SUMS.txt)
 if [[ "${UPLOAD:-false}" == true ]]; then
-    # Export/upload the existing archive; do not rebuild. Internal beta only.
-    python3 - "$options" <<'PY'
+    # Export/upload the existing archive; do not rebuild. Explicit audience policy.
+    python3 - "$options" "$INTERNAL_ONLY" <<'PY'
 import plistlib,sys
 p=sys.argv[1]
 with open(p,"rb") as f: d=plistlib.load(f)
 d["destination"]="upload"
-d["testFlightInternalTestingOnly"]=True
+d["testFlightInternalTestingOnly"]=sys.argv[2]=="true"
 with open(p,"wb") as f: plistlib.dump(d,f)
 PY
     xcodebuild -exportArchive -archivePath "$archive" -exportPath "$PWD/build-ios-release/upload" -exportOptionsPlist "$options" -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"

@@ -26,9 +26,12 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   select:
+    # Maintenance must not rebuild ORGANIX or submit a second notarization.
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[release-center-maintenance]')
     name: Choose an approved Liberty product
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -66,6 +69,7 @@ jobs:
         run: python3 ReleaseCenter/qualify.py
 
   mac-build:
+    if: needs.select.outputs.slug != 'magneto-legends'
     name: Build macOS universal AU and VST3 (NO Apple secrets)
     runs-on: macos-15
     needs: select
@@ -101,9 +105,6 @@ jobs:
             "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
             -DORGANIX_BUILD_PLUGIN=ON -DBUILD_TESTING=ON
-      - name: Configure Magneto Legends universal AU/VST3
-        if: needs.select.outputs.slug == 'magneto-legends'
-        run: cmake -S plugin-src -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DMAGNETO_BUILD_PLUGIN=ON -DBUILD_TESTING=ON
       - name: Configure standard JUCE plugin universal
         if: needs.select.outputs.juce_checkout != 'true' && needs.select.outputs.slug != 'organix' && needs.select.outputs.slug != 'magneto-legends'
         run: cmake -S "plugin-src/${{ needs.select.outputs.source_dir }}" -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DPEDAL_LEGENDS_BUILD_PLUGIN=ON -DPEDAL_LEGENDS_BUILD_TESTS=ON
@@ -128,16 +129,35 @@ jobs:
   sign-notarize:
     name: Apple Developer ID sign + notarize + staple (.pkg)
     needs: [select, mac-build]
+    if: ${{ always() && needs.select.result == 'success' && (needs.mac-build.result == 'success' || (needs.select.outputs.slug == 'magneto-legends' && needs.mac-build.result == 'skipped')) }}
     runs-on: macos-15
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Download validated compiled binaries
+        if: needs.select.outputs.slug != 'magneto-legends'
         uses: actions/download-artifact@v4
         with:
           name: liberty-unsigned-macos-bundles
           path: incoming
+      - name: Import exact approved Magneto distribution (no Apple secrets)
+        if: needs.select.outputs.slug == 'magneto-legends'
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-Magneto-Legends
+          run-id: 48764932931
+          artifact-ids: 16513031329
+          path: approved-distribution
+      - name: Verify and preserve exact AU/VST3 for signing (no Apple secrets)
+        if: needs.select.outputs.slug == 'magneto-legends'
+        shell: bash
+        env:
+          LIBERTY_SOURCE_REF: ${{ needs.select.outputs.source_ref }}
+          LIBERTY_VERSION: ${{ needs.select.outputs.version }}
+        run: bash ReleaseCenter/macos/import_magneto.sh
       - name: Apple Developer ID signing and notarization
         env:
           LIBERTY_PRODUCT_NAME: ${{ needs.select.outputs.product_name }}
@@ -150,14 +170,43 @@ jobs:
           APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
           APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
         run: bash ReleaseCenter/macos/sign_notarize.sh
+      - name: Check final package and record SHA256
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-output
+          for pkg in *.pkg; do test -s "$pkg"; shasum -a 256 "$pkg" > "$pkg.sha256"; done
       - name: Publish only Apple-Accepted signed installer
+        id: publishedMac
         uses: actions/upload-artifact@v4
         with:
           name: LIBERTY-${{ needs.select.outputs.slug }}-macOS-SIGNED-NOTARIZED
-          path: release-output/*.pkg
+          path: |
+            release-output/*.pkg
+            release-output/*.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 60
+      - name: Verify downloaded signed Magneto package
+        if: needs.select.outputs.slug == 'magneto-legends'
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.publishedMac.outputs.artifact-id }}
+          path: verified-macos
+          merge-multiple: true
+      - name: Final Magneto delivery checks
+        if: needs.select.outputs.slug == 'magneto-legends'
+        shell: bash
+        env:
+          LIBERTY_VERSION: ${{ needs.select.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="LIBERTY-magneto-legends-macOS-Universal-v$LIBERTY_VERSION-SIGNED-NOTARIZED.pkg"
+          cmp "release-output/$name" "verified-macos/$name"
+          (cd verified-macos && shasum -a 256 -c "$name.sha256")
+          /usr/sbin/pkgutil --check-signature "verified-macos/$name"
+          /usr/bin/xcrun stapler validate "verified-macos/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "verified-macos/$name"
 
   windows-build:
     name: Windows x64 VST3 installer (.exe, unsigned)

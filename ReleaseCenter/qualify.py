@@ -28,7 +28,12 @@ for attempt in range(46):
     if names != expected:
         raise SystemExit("Incomplete qualification workflow set")
     if not pending:
-        print(f"PASS: all three qualification workflows succeeded for {sha}", flush=True)
+        artifact = json.loads(subprocess.run(["gh", "api", f"repos/{item['repository']}/actions/artifacts/{item['macos_distribution_artifact']}"], capture_output=True, text=True, check=True).stdout)
+        if artifact["expired"] or artifact["workflow_run"]["id"] != ids[0] or artifact["workflow_run"]["head_sha"] != sha:
+            raise SystemExit("Approved macOS distribution artifact does not match the qualified commit")
+        if artifact["name"] != f"MagnetoLegends-macOS-{item['version']}-test-distribution":
+            raise SystemExit("Unexpected macOS distribution artifact")
+        print(f"PASS: all three qualification workflows and macOS distribution succeeded for {sha}", flush=True)
         break
     if attempt == 45:
         raise SystemExit("Qualification timed out; no release")

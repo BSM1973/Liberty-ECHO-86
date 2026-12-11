@@ -36,5 +36,11 @@ assert catalog["magneto-legends"]["repository"] == "BSM1973/Liberty-Magneto-Lege
 assert re.fullmatch(r"[a-f0-9]{40}",catalog["magneto-legends"]["source_ref"])
 assert len(catalog["magneto-legends"]["qualification_runs"]) == 3
 assert "Require exact candidate CI approval before release" in wf
+assert catalog["magneto-legends"]["macos_distribution_artifact"] == 16513031329
+assert "Import exact approved Magneto distribution" in wf
+assert "needs.mac-build.result == 'skipped'" in wf
+assert "[release-center-maintenance]" in wf
+assert "bash ReleaseCenter/macos/import_magneto.sh" in wf
+assert "Configure Magneto Legends universal AU/VST3" not in wf
 assert wf.count("ref: ${{ needs.select.outputs.source_ref }}") == 2
 print("PASS: Release Center catalog, isolation and notarization gates")

@@ -70,7 +70,7 @@ jobs:
           echo "ML_SIM=$SIM" >> "$GITHUB_ENV"
           xcrun simctl boot "$SIM" || xcrun simctl list devices booted | grep -F "$SIM"
           xcrun simctl bootstatus "$SIM" -b
-          xcrun simctl status_bar "$SIM" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+          xcrun simctl status_bar "$SIM" override --time "9:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
       - name: Capture actual screens using real UI
         run: |
           set -o pipefail

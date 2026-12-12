@@ -1,0 +1,163 @@
+name: Mini Legend 1.0 - prepare App Store listing
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mini-legend-app-store-preparation.yml'
+permissions: {}
+jobs:
+  prepare-app-store:
+    runs-on: ubuntu-latest
+    environment: ios-mini-legend
+    timeout-minutes: 8
+    steps:
+      - name: Select qualified build 4 and prepare missing French listing text
+        env:
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile, time
+          import urllib.request, urllib.parse, urllib.error
+          
+          def b64(b):
+              return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+          def enc(obj):
+              return b64(json.dumps(obj,separators=(",",":")).encode())
+          now=int(time.time())
+          unsigned=enc({"alg":"ES256","kid":os.environ["ASC_KEY_ID"],"typ":"JWT"})+"."+enc({"iss":os.environ["ASC_ISSUER_ID"],"iat":now,"exp":now+600,"aud":"appstoreconnect-v1"})
+          with tempfile.TemporaryDirectory() as d:
+              p=os.path.join(d,"key.p8")
+              with os.fdopen(os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:
+                  f.write(os.environ.pop("ASC_KEY")+"\n")
+              der=subprocess.check_output(["openssl","dgst","-sha256","-sign",p],input=unsigned.encode())
+          assert der[0]==0x30 and der[1]==len(der)-2
+          i=2
+          parts=[]
+          for _ in range(2):
+              assert der[i]==2
+              n=der[i+1]
+              parts.append(int.from_bytes(der[i+2:i+2+n],"big").to_bytes(32,"big"))
+              i+=2+n
+          assert i==len(der)
+          token=unsigned+"."+b64(b"".join(parts))
+          base="https://api.appstoreconnect.apple.com"
+          def req(path,params=None,body=None,method=None,optional=False):
+              url=base+path if path.startswith("/") else path
+              if not url.startswith(base+"/v1/"):
+                  raise RuntimeError("Unexpected API URL")
+              if params:
+                  url+="?"+urllib.parse.urlencode(params)
+              q=urllib.request.Request(url,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/json"},data=json.dumps(body).encode() if body is not None else None,method=method or ("POST" if body is not None else "GET"))
+              try:
+                  with urllib.request.urlopen(q,timeout=30) as resp:
+                      print(q.method,path.split("?")[0],"HTTP",resp.status,flush=True)
+                      data=resp.read()
+                      return json.loads(data) if data else {}
+              except urllib.error.HTTPError as e:
+                  print(q.method,path.split("?")[0],"HTTP",e.code,flush=True)
+                  try:
+                      for err in json.loads(e.read()).get("errors",[]):
+                          print("Apple:",err.get("code"),err.get("title"),err.get("detail"),flush=True)
+                  except (ValueError,TypeError):
+                      pass
+                  if optional: return None
+                  raise SystemExit(1)
+          def all_data(path,params=None):
+              result=[]
+              while path:
+                  page=req(path,params)
+                  result+=page["data"]
+                  path=page.get("links",{}).get("next")
+                  params=None
+              return result
+          def one(items,desc):
+              if len(items)!=1:
+                  raise SystemExit("Expected exactly one "+desc+", got "+str(len(items)))
+              return items[0]
+          
+          apps=all_data("/v1/apps",{"filter[bundleId]":"com.libertymusicsoftware.minilegend","limit":10})
+          app=one([a for a in apps if a["attributes"]["bundleId"]=="com.libertymusicsoftware.minilegend"],"Mini Legend app")
+          aid=app["id"]
+          assert aid=="6846105728", "Unexpected app ID"
+          # Scope: this app, existing editable 1.0 version, tested build 4 only.
+          versions=all_data("/v1/apps/"+aid+"/appStoreVersions",{"limit":50})
+          v=one([x for x in versions if x["attributes"].get("versionString")=="1.0" and x["attributes"].get("platform")=="IOS"],"existing iOS App Store 1.0 version")
+          vid=v["id"]
+          va=v["attributes"]
+          print("APP STORE VERSION:",{k:va.get(k) for k in ("versionString","appStoreState","appVersionState","copyright","releaseType")},flush=True)
+          builds=all_data("/v1/builds",{"filter[app]":aid,"filter[version]":"4","limit":20})
+          matches=[]
+          for b in builds:
+              pv=req("/v1/builds/"+b["id"]+"/preReleaseVersion")["data"]["attributes"]
+              if pv["version"]=="1.0" and pv["platform"]=="IOS":
+                  matches.append(b)
+          b=one(matches,"qualified 1.0 build 4")
+          bid=b["id"]
+          ba=b["attributes"]
+          assert ba.get("processingState")=="VALID" and ba.get("expired") is False and ba.get("usesNonExemptEncryption") is False and ba.get("buildAudienceType")=="APP_STORE_ELIGIBLE"
+          print("QUALIFIED BUILD:",ba.get("version"),ba.get("processingState"),ba.get("buildAudienceType"),flush=True)
+          editable=va.get("appStoreState") in ("PREPARE_FOR_SUBMISSION","DEVELOPER_REJECTED","REJECTED","METADATA_REJECTED")
+          link="/v1/appStoreVersions/"+vid+"/relationships/build"
+          previous=req(link).get("data")
+          if previous and previous.get("id")==bid:
+              print("CONFIRMED build 4 already selected.",flush=True)
+          elif editable:
+              req(link,body={"data":{"type":"builds","id":bid}},method="PATCH")
+              assert req(link).get("data",{}).get("id")==bid
+              print("CONFIRMED build 4 selected for App Store 1.0.",flush=True)
+          else:
+              print("Version not editable; no build change.",flush=True)
+          locs=all_data("/v1/appStoreVersions/"+vid+"/appStoreVersionLocalizations",{"limit":50})
+          draft={
+              "description":"Liberty Mini Legend est un synthétiseur virtuel inspiré des sonorités analogiques classiques, conçu pour créer des basses, leads et textures expressives sur iPhone et iPad.\n\nRetrouvez trois oscillateurs, un filtre de type ladder, des enveloppes, des modulations, un arpégiateur et des effets. Explorez 201 sons d’usine, créez vos propres réglages et organisez vos favoris. Le navigateur de presets et la comparaison A/B facilitent la création sonore.\n\nUtilisez le synthétiseur en application autonome avec son clavier tactile et son entrée MIDI, ou comme instrument AUv3 dans une application hôte compatible.\n\nLiberty Mini Legend est développé par Liberty Music Software pour les musiciens, producteurs et passionnés de synthèse sonore.",
+              "keywords":"synthétiseur,analogique,AUv3,MIDI,basse,lead,arpégiateur,MAO,synth,presets",
+              "promotionalText":"Redécouvrez le caractère des synthétiseurs analogiques avec 201 sons d’usine, un moteur de synthèse expressif et un instrument AUv3 pour iPhone et iPad."
+          }
+          for loc in locs:
+              la=loc["attributes"]; lid=loc["id"]
+              print("LOCALIZATION:",la.get("locale"),"present fields:",{k:bool(la.get(k)) for k in ("description","keywords","promotionalText","supportUrl","marketingUrl")},flush=True)
+              if editable and la.get("locale")=="fr-FR":
+                  change={k:value for k,value in draft.items() if not la.get(k)}
+                  if change:
+                      req("/v1/appStoreVersionLocalizations/"+lid,body={"data":{"type":"appStoreVersionLocalizations","id":lid,"attributes":change}},method="PATCH")
+                      check=req("/v1/appStoreVersionLocalizations/"+lid)["data"]["attributes"]
+                      assert all(check.get(k)==value for k,value in change.items())
+                      print("CONFIRMED French listing fields saved:",list(change),flush=True)
+              sets=req("/v1/appStoreVersionLocalizations/"+lid+"/appScreenshotSets",{"limit":50},optional=True)
+              if sets is not None:
+                  for ss in sets["data"]:
+                      pics=req("/v1/appScreenshotSets/"+ss["id"]+"/appScreenshots",{"limit":20},optional=True)
+                      print("SCREENSHOTS:",la.get("locale"),ss["attributes"].get("screenshotDisplayType"),len(pics["data"]) if pics else None,flush=True)
+                  if not sets["data"]: print("SCREENSHOTS: none",la.get("locale"),flush=True)
+          infos=req("/v1/apps/"+aid+"/appInfos",{"limit":20},optional=True)
+          if infos:
+              for info in infos["data"]:
+                  print("APP INFO:",info["attributes"].get("appStoreState"),flush=True)
+                  for key in ("primaryCategory","ageRatingDeclaration","appInfoLocalizations"):
+                      res=req("/v1/appInfos/"+info["id"]+"/"+key,optional=True)
+                      if res:
+                          data=res.get("data")
+                          if key=="appInfoLocalizations":
+                              print("APP INFO LOCALES:",[{"locale":x["attributes"].get("locale"),"privacyPolicyUrlPresent":bool(x["attributes"].get("privacyPolicyUrl")),"subtitlePresent":bool(x["attributes"].get("subtitle"))} for x in data],flush=True)
+                          elif key=="primaryCategory":
+                              print("CATEGORY:",data.get("id") if data else None,flush=True)
+                          else:
+                              print("AGE RATING DECLARATION PRESENT:",bool(data),flush=True)
+          price=req("/v1/apps/"+aid+"/appPriceSchedule",optional=True)
+          if price:
+              ps=price.get("data")
+              print("PRICE SCHEDULE EXISTS:",bool(ps),flush=True)
+              if ps:
+                  baseTerritory=req("/v1/appPriceSchedules/"+ps["id"]+"/baseTerritory",optional=True)
+                  if baseTerritory: print("PRICE BASE TERRITORY:",baseTerritory.get("data",{}).get("id"),flush=True)
+          else: print("PRICE SCHEDULE: not confirmed",flush=True)
+          review=req("/v1/appStoreVersions/"+vid+"/appStoreReviewDetail",optional=True)
+          if review and review.get("data"):
+              ra=review["data"]["attributes"]
+              print("REVIEW DETAILS PRESENT:",{k:bool(ra.get(k)) for k in ("contactFirstName","contactLastName","contactPhone","contactEmail","notes")},flush=True)
+          print("Preparation finished. No review submission, public release, pricing or legal declaration changes.",flush=True)
+          PY

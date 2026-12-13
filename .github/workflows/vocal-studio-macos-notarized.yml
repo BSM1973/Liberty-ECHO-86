@@ -1,4 +1,4 @@
-name: VOCAL STUDIO — frozen RC Apple notarization
+name: VOCAL STUDIO — frozen v1.0.0 Apple notarization
 on:
   push:
     branches: [main]
@@ -10,12 +10,12 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: liberty-vocal-studio-macos-0-9-3
+  group: liberty-vocal-studio-macos-1-0-0
   cancel-in-progress: false
 env:
   LIBERTY_PRODUCT_NAME: LIBERTY VOCAL STUDIO
   LIBERTY_SLUG: vocal-studio
-  LIBERTY_VERSION: '0.9.3'
+  LIBERTY_VERSION: '1.0.0'
 jobs:
   sign-notarize:
     runs-on: macos-15
@@ -29,8 +29,8 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: BSM1973/Liberty-Vocal-Studio
-          run-id: 48995817723
-          artifact-ids: 16628098424
+          run-id: 49086299171
+          artifact-ids: 16666731402
           path: frozen-vocal
           merge-multiple: true
       - name: Verify frozen bytes and restore executable modes (no secrets)
@@ -48,8 +48,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name="LIBERTY-vocal-studio-macOS-ARM64-v0.9.3-SIGNED-NOTARIZED.pkg"
-          mv "release-output/LIBERTY-vocal-studio-macOS-Universal-v0.9.3-SIGNED-NOTARIZED.pkg" "release-output/$name"
+          name="LIBERTY-vocal-studio-macOS-ARM64-v1.0.0-SIGNED-NOTARIZED.pkg"
+          mv "release-output/LIBERTY-vocal-studio-macOS-Universal-v1.0.0-SIGNED-NOTARIZED.pkg" "release-output/$name"
           /usr/sbin/pkgutil --check-signature "release-output/$name"
           /usr/bin/xcrun stapler validate "release-output/$name"
           /usr/sbin/spctl --assess --type install --verbose=2 "release-output/$name"
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         id: published
         with:
-          name: LIBERTY-vocal-studio-macOS-ARM64-v0.9.3-SIGNED-NOTARIZED
+          name: LIBERTY-vocal-studio-macOS-ARM64-v1.0.0-SIGNED-NOTARIZED
           path: release-output/
           if-no-files-found: error
           compression-level: 0
@@ -72,7 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name="LIBERTY-vocal-studio-macOS-ARM64-v0.9.3-SIGNED-NOTARIZED.pkg"
+          name="LIBERTY-vocal-studio-macOS-ARM64-v1.0.0-SIGNED-NOTARIZED.pkg"
           cmp "release-output/$name" "verified-macos/$name"
           (cd verified-macos && shasum -a 256 -c "$name.sha256")
           /usr/sbin/pkgutil --check-signature "verified-macos/$name"

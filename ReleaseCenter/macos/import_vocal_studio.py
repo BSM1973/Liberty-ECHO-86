@@ -14,9 +14,9 @@ def require(ok, message):
     if not ok:
         raise RuntimeError(message)
 
-require(manifest["schema"] == 1 and manifest["version"] == "0.9.3" and
-        manifest["commit"] == "7bf4d709bdcae2507f1d8827f88f33cd50f99f51" and
-        manifest["run_id"] == "48995817723" and manifest["platform"] == "macOS-arm64" and
+require(manifest["schema"] == 1 and manifest["version"] == "1.0.0" and
+        manifest["commit"] == "c5fdf44efcf896a11f3995f89a7d1a6ed0475598" and
+        manifest["run_id"] == "49086299171" and manifest["platform"] == "macOS-arm64" and
         manifest["product"] == name, "Wrong approved source")
 expected = {"AU": (f"AU/{name}.component", "au.zip"),
             "VST3": (f"VST3/{name}.vst3", "vst3.zip")}
@@ -42,7 +42,7 @@ for entry in manifest["bundles"]:
                 f"Hash mismatch: {p}")
     with (bundle / "Contents" / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
-    require(info["CFBundleShortVersionString"] == "0.9.3", "Wrong bundle version")
+    require(info["CFBundleShortVersionString"] == "1.0.0", "Wrong bundle version")
     exe = bundle / "Contents" / "MacOS" / info["CFBundleExecutable"]
     require(exe.is_file(), "Missing executable")
     require(subprocess.check_output(["/usr/bin/lipo", "-archs", str(exe)], text=True).strip() == "arm64",

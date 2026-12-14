@@ -7,8 +7,10 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("package_support", HERE / "package_support.py")
@@ -31,7 +33,7 @@ class PackageTests(unittest.TestCase):
             component.mkdir()
             (component / "PackageInfo").write_text(
                 f'<pkg-info identifier="com.libertymusicsoftware.arrangia.{kind}" '
-                'version="0.3.1" install-location="/"><relocate/></pkg-info>')
+                'version="0.4.0" install-location="/"><relocate/></pkg-info>')
             location = (support.FORMATS[kind] / "Contents/Info.plist" if kind in support.FORMATS
                         else support.DOC_DIR / "INSTALLATION.md")
             for base in (self.roots / kind, component / "Payload"):
@@ -77,8 +79,72 @@ class PackageTests(unittest.TestCase):
             support.set_relocation(path, str(support.FORMATS["standalone"]))
 
 
+class RuntimeEntitlementTests(unittest.TestCase):
+    def setUp(self):
+        # Model codesign's inspection output, without claiming native signing on
+        # the portable policy runner. The Mac job inspects the actual PKG.
+        self.entitlements = {
+            (kind, arch): ({support.HOSTING_ENTITLEMENT: True} if kind == "standalone" else {})
+            for kind in support.FORMATS for arch in ("x86_64", "arm64")
+        }
+        self.runtime_missing = set()
+        patcher = mock.patch.object(support.subprocess, "check_output", return_value="x86_64 arm64\n")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(support.subprocess, "run", side_effect=self.codesign)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def codesign(self, command, **options):
+        if "--verify" in command:
+            return subprocess.CompletedProcess(command, 0, stdout=b"", stderr=b"")
+        architecture = command[command.index("--architecture") + 1]
+        kind = next(kind for kind, location in support.FORMATS.items() if location.name == Path(command[-1]).name)
+        if "--entitlements" in command:
+            value = self.entitlements[(kind, architecture)]
+            data = plistlib.dumps(value) if value else b""
+            return subprocess.CompletedProcess(command, 0, stdout=data, stderr=b"Executable=ARRANGIA\n")
+        flags = "0x0(none)" if (kind, architecture) in self.runtime_missing else "0x10000(runtime)"
+        description = (f"CodeDirectory v=20500 size=123 flags={flags}\n"
+                       "Authority=Developer ID Application: Example\nTimestamp=Dec 14, 2026\n")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr=description)
+
+    def test_expanded_pkg_proves_both_slices_and_app_only_exception(self):
+        result = support.verify_package_entitlements(Path("expanded"))
+        self.assertEqual(len(result["bundles"]), 3)
+        for bundle in result["bundles"]:
+            self.assertEqual({item["architecture"] for item in bundle["slices"]}, {"arm64", "x86_64"})
+            for item in bundle["slices"]:
+                expected = {support.HOSTING_ENTITLEMENT: True} if bundle["format"] == "standalone" else {}
+                self.assertEqual(item["entitlements"], expected)
+                self.assertIs(item["hardened_runtime"], True)
+        entitlements_file = plistlib.loads((HERE / "Standalone.entitlements.plist").read_bytes())
+        self.assertEqual(set(entitlements_file), {support.HOSTING_ENTITLEMENT})
+        self.assertIs(entitlements_file[support.HOSTING_ENTITLEMENT], True)
+
+    def test_missing_false_or_additional_app_entitlements_are_rejected(self):
+        for changed in ({}, {support.HOSTING_ENTITLEMENT: False}, {support.HOSTING_ENTITLEMENT: 1},
+                        {support.HOSTING_ENTITLEMENT: True, "com.apple.security.cs.allow-jit": True}):
+            with self.subTest(entitlements=changed):
+                self.entitlements[("standalone", "arm64")] = changed
+                with self.assertRaisesRegex(ValueError, "Unexpected signed entitlements"):
+                    support.verify_package_entitlements(Path("expanded"))
+
+    def test_exception_on_plugin_bundle_is_rejected(self):
+        for kind in ("au", "vst3"):
+            with self.subTest(kind=kind):
+                self.entitlements[(kind, "x86_64")] = {support.HOSTING_ENTITLEMENT: True}
+                with self.assertRaisesRegex(ValueError, "Unexpected signed entitlements"):
+                    support.verify_entitlements(Path(support.FORMATS[kind].name), kind)
+
+    def test_one_slice_without_hardened_runtime_is_rejected(self):
+        self.runtime_missing.add(("standalone", "x86_64"))
+        with self.assertRaisesRegex(ValueError, "Hardened Runtime missing"):
+            support.verify_package_entitlements(Path("expanded"))
+
+
 class NotaryHistoryTests(unittest.TestCase):
-    candidate = "LIBERTY-arrangia-macOS-Universal-v0.3.1-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
+    candidate = "LIBERTY-arrangia-macOS-Universal-v0.4.0-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
     submission_id = "cb23186c-f3a1-4f71-bc04-8795f39fca45"
 
     def test_team_id_trims_only_outer_whitespace_and_requires_exact_format(self):

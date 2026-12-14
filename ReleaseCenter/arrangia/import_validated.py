@@ -372,6 +372,7 @@ def import_platform(manifest, platform, input_dir, output, fetch):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", required=True, choices=("macos", "windows"))
+    parser.add_argument("--expected-version", help="block before API access unless the approved pin matches this release version")
     parser.add_argument("--input", type=Path, help="directory containing the exact inner distribution ZIP")
     parser.add_argument("--output", type=Path, help="new approved directory (must not already exist)")
     parser.add_argument("--qualify-only", action="store_true", help="verify the two runs and artifact via GitHub API; extract nothing")
@@ -381,7 +382,11 @@ def main(argv=None):
     if args.qualify_only and (args.input is not None or args.output is not None):
         parser.error("--qualify-only does not take --input or --output")
     try:
-        manifest, api = load_manifest(), GitHubAPI()
+        manifest = load_manifest()
+        if args.expected_version is not None:
+            require(manifest.get("version") == args.expected_version,
+                    f"The approved build is not ARRANGIA {args.expected_version}; update the complete qualified pin before release")
+        api = GitHubAPI()
         if args.qualify_only:
             qualified = qualify_sources(manifest, args.platform, api)
             print(json.dumps({"product": manifest["product"], "version": manifest["version"],

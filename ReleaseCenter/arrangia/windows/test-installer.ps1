@@ -18,12 +18,12 @@ if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $ApprovedDir = [IO.Path]::GetFullPath($ApprovedDir)
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
 $EvidenceDir = [IO.Path]::GetFullPath($EvidenceDir)
-if ([string]::IsNullOrWhiteSpace($InstallerPath)) { $InstallerPath = Join-Path $OutputDir 'LIBERTY-arrangia-Windows-x64-v0.3.1-UNSIGNED.exe' }
+if ([string]::IsNullOrWhiteSpace($InstallerPath)) { $InstallerPath = Join-Path $OutputDir 'LIBERTY-arrangia-Windows-x64-v0.4.0-UNSIGNED.exe' }
 $InstallerPath = [IO.Path]::GetFullPath($InstallerPath)
 New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
 $reportPath = Join-Path $EvidenceDir 'installer-tests.json'
 $report = [ordered]@{
-    schema_version = 1; product = 'ARRANGIA'; version = '0.3.1'; status = 'running'
+    schema_version = 1; product = 'ARRANGIA'; version = '0.4.0'; status = 'running'
     runner_environment = $env:RUNNER_ENVIRONMENT; started_utc = [DateTime]::UtcNow.ToString('o')
     scenarios = @(); preserved_sentinels = @()
 }
@@ -104,8 +104,8 @@ try {
     $report['source_sha'] = $source.source_sha
     $report['prerequisites_before'] = Get-MachinePrerequisiteState
     $installerVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($InstallerPath)
-    if ($installerVersion.FileMajorPart -ne 0 -or $installerVersion.FileMinorPart -ne 3 -or
-        $installerVersion.FileBuildPart -ne 1 -or $installerVersion.FilePrivatePart -ne 0) { throw 'Installer PE version is not 0.3.1.0.' }
+    if ($installerVersion.FileMajorPart -ne 0 -or $installerVersion.FileMinorPart -ne 4 -or
+        $installerVersion.FileBuildPart -ne 0 -or $installerVersion.FilePrivatePart -ne 0) { throw 'Installer PE version is not 0.4.0.0.' }
     if ($null -ne (Get-ArrangiaUninstallRecord) -or (Test-Path -LiteralPath $appDirectory) -or
         (Test-Path -LiteralPath $vstDirectory) -or (Test-Path -LiteralPath $shortcut)) {
         throw 'ARRANGIA already exists on this runner. Refusing to modify a pre-existing installation.'
@@ -145,7 +145,7 @@ try {
         if (!$prerequisites.vc_x64_adequate -or !$prerequisites.webview2_machine_installed) { throw 'Installer reported success without both required machine-wide Microsoft runtimes.' }
         $evidence['prerequisites_after'] = $prerequisites
         $record = Get-ArrangiaUninstallRecord
-        if ($null -eq $record -or $record.display_version -cne '0.3.1' -or
+        if ($null -eq $record -or $record.display_version -cne '0.4.0' -or
             $record.install_location.TrimEnd('\') -ine $appDirectory.TrimEnd('\')) { throw 'Missing or incorrect 64-bit ARRANGIA uninstall registration.' }
         $evidence['uninstall_registration'] = $record
         foreach ($entry in $source.files) {

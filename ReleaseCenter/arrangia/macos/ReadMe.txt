@@ -1,4 +1,4 @@
-ARRANGIA 0.3.1 — Liberty Music Software
+ARRANGIA 0.4.0 — Liberty Music Software
 
 macOS 11 ou version ultérieure. Intel et Apple Silicon.
 
@@ -18,3 +18,7 @@ Application : /Applications/ARRANGIA.app
 Documentation et licences : /Library/Application Support/Liberty Music Software/ARRANGIA
 
 Les notices et la provenance des binaires sont installées avec chaque sélection de formats.
+
+Instruments externes : chaque musicien peut charger un instrument VST3 ou Audio Unit classique compatible, déjà installé sur votre Mac. Les plugins tiers et leurs licences ne sont pas fournis. Le bouton « Plugin… » permet de choisir l’instrument et d’ouvrir son éditeur.
+
+L’application autonome est signée avec Hardened Runtime et l’autorisation ciblée de charger des plugins d’autres développeurs. Dans une DAW, les autorisations du processus hôte et l’architecture utilisée restent applicables aux instruments chargés.

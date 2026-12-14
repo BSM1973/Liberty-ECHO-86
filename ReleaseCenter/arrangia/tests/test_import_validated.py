@@ -59,7 +59,8 @@ def windows_zip(extra=None, missing=None):
         payload = {
             "ARRANGIA.exe": pe_fixture(),
             "ARRANGIA.vst3/Contents/x86_64-win/ARRANGIA.vst3": pe_fixture(),
-            "ARRANGIA.vst3/Contents/Resources/moduleinfo.json": b'{"Name":"ARRANGIA","Version":"0.3.1",}',
+            "ARRANGIA.vst3/Contents/Resources/moduleinfo.json":
+                ('{"Name":"ARRANGIA","Version":"' + importer.load_manifest()["version"] + '",}').encode(),
             "INSTALLATION.md": b"Installation instructions\n",
             "JUCE-LICENSE.md": b"JUCE license\n",
             "Inter-FONT-LICENSE.txt": b"Inter license\n",
@@ -80,8 +81,9 @@ class ImportGateTests(unittest.TestCase):
     def test_exact_run_and_artifact_qualify_but_foreign_metadata_fails(self):
         responses = api_responses(self.manifest)
         approved = importer.qualify_sources(self.manifest, "windows", responses.__getitem__)
-        self.assertEqual(approved["artifact"]["id"], 16749151487)
-        native_key = next(k for k in responses if k.endswith("/49280816732"))
+        self.assertEqual(approved["artifact"]["id"], self.manifest["artifacts"]["windows"]["id"])
+        native_id = self.manifest["qualification_runs"]["native"]["id"]
+        native_key = next(k for k in responses if k.endswith(f"/{native_id}"))
         artifact_key = next(k for k in responses if "/artifacts/" in k)
         cases = [
             (native_key, "head_sha", "0" * 40),
@@ -89,7 +91,7 @@ class ImportGateTests(unittest.TestCase):
             (native_key, "conclusion", "failure"),
             (native_key, "event", "pull_request"),
             (artifact_key, "expired", True),
-            (artifact_key, "id", 16749151488),
+            (artifact_key, "id", self.manifest["artifacts"]["windows"]["id"] + 1),
         ]
         for key, field, value in cases:
             with self.subTest(field=field):
@@ -150,14 +152,14 @@ class ImportGateTests(unittest.TestCase):
 
     def test_bundle_version_and_au_identity_must_match_the_pin(self):
         info = {"CFBundleIdentifier": self.manifest["bundle_identifier"], "CFBundleName": "ARRANGIA",
-                "CFBundleExecutable": "ARRANGIA", "CFBundleVersion": "0.3.1",
-                "CFBundleShortVersionString": "0.3.1", "CFBundlePackageType": "BNDL",
+                "CFBundleExecutable": "ARRANGIA", "CFBundleVersion": self.manifest["version"],
+                "CFBundleShortVersionString": self.manifest["version"], "CFBundlePackageType": "BNDL",
                 "AudioComponents": [copy.deepcopy(self.manifest["audio_unit"])]}
         importer.inspect_mac_plist(plistlib.dumps(info), "ARRANGIA.component", self.manifest)
-        info["CFBundleShortVersionString"] = "0.3.0"
+        info["CFBundleShortVersionString"] = "0.0.0"
         with self.assertRaisesRegex(importer.ImportRejected, "version"):
             importer.inspect_mac_plist(plistlib.dumps(info), "ARRANGIA.component", self.manifest)
-        info["CFBundleShortVersionString"] = "0.3.1"
+        info["CFBundleShortVersionString"] = self.manifest["version"]
         info["AudioComponents"][0]["subtype"] = "Other"
         with self.assertRaisesRegex(importer.ImportRejected, "AU"):
             importer.inspect_mac_plist(plistlib.dumps(info), "ARRANGIA.component", self.manifest)
@@ -175,6 +177,17 @@ class ImportGateTests(unittest.TestCase):
         with mock.patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit) as result:
             importer.main(["--platform", "windows", "--qualify-only", "--offline"])
         self.assertEqual(result.exception.code, 2)
+
+    def test_release_version_mismatch_blocks_before_api_or_extraction(self):
+        with mock.patch.object(importer, "GitHubAPI") as api, \
+                mock.patch.object(importer, "import_platform") as extract, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as errors:
+            result = importer.main(["--platform", "macos", "--qualify-only",
+                                    "--expected-version", "0.0.0"])
+        self.assertEqual(result, 1)
+        self.assertIn("complete qualified pin", errors.getvalue())
+        api.assert_not_called()
+        extract.assert_not_called()
 
 
 if __name__ == "__main__":

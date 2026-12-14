@@ -10,7 +10,7 @@ import subprocess
 import uuid
 import xml.etree.ElementTree as ET
 
-VERSION = "0.3.1"
+VERSION = "0.4.0"
 DOC_DIR = Path("Library/Application Support/Liberty Music Software/ARRANGIA")
 FORMATS = {
     "au": Path("Library/Audio/Plug-Ins/Components/ARRANGIA.component"),
@@ -18,6 +18,7 @@ FORMATS = {
     "standalone": Path("Applications/ARRANGIA.app"),
 }
 DOCS = ("INSTALLATION.md", "JUCE-LICENSE.md", "Inter-FONT-LICENSE.txt", "source-manifest.json")
+HOSTING_ENTITLEMENT = "com.apple.security.cs.disable-library-validation"
 
 
 def require(condition, message):
@@ -110,6 +111,58 @@ def verify_input(root):
         bundles.append({"name": bundle.name, "architectures": sorted(arches), "version": VERSION})
     return {"status": "passed", "files_checked": len(actual), "bundles": bundles,
             "source_manifest_sha256": digest(root / "source-manifest.json")}
+
+
+def verify_entitlements(bundle, kind):
+    """Inspect each signed Mach-O slice; only the standalone may host foreign code.
+
+    No product code is executed. A valid signature alone does not establish that
+    Hardened Runtime permits loading third-party instruments.
+    """
+    require(kind in FORMATS and bundle.name == FORMATS[kind].name,
+            "Unexpected bundle for entitlement verification")
+    executable = bundle / "Contents/MacOS/ARRANGIA"
+    architectures = subprocess.check_output(
+        ["/usr/bin/lipo", "-archs", str(executable)], text=True).split()
+    require(len(architectures) == 2 and set(architectures) == {"x86_64", "arm64"},
+            f"Entitlement verification requires the universal bundle: {bundle.name}")
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(bundle)],
+                   check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    slices = []
+    for architecture in sorted(architectures):
+        display = subprocess.run(
+            ["/usr/bin/codesign", "--display", "--verbose=4", "--architecture", architecture, str(bundle)],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        signature = display.stdout + display.stderr
+        require(re.search(r"^CodeDirectory .*\bflags=[^\n]*\bruntime\b", signature, re.MULTILINE),
+                f"Hardened Runtime missing: {bundle.name}/{architecture}")
+        require("Authority=Developer ID Application:" in signature and
+                re.search(r"^Timestamp=\S", signature, re.MULTILINE),
+                f"Developer ID signature or secure timestamp missing: {bundle.name}/{architecture}")
+        displayed = subprocess.run(
+            ["/usr/bin/codesign", "--display", "--architecture", architecture,
+             "--entitlements", "-", "--xml", str(bundle)],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            entitlements = plistlib.loads(displayed.stdout) if displayed.stdout.strip() else {}
+        except (plistlib.InvalidFileException, ValueError, TypeError) as error:
+            raise ValueError(f"Invalid signed entitlements: {bundle.name}/{architecture}") from error
+        expected = {HOSTING_ENTITLEMENT} if kind == "standalone" else set()
+        require(isinstance(entitlements, dict) and set(entitlements) == expected and
+                all(entitlements[key] is True for key in expected),
+                f"Unexpected signed entitlements: {bundle.name}/{architecture}; "
+                "library validation may only be disabled for ARRANGIA.app")
+        slices.append({"architecture": architecture, "hardened_runtime": True,
+                       "developer_id": True, "secure_timestamp": True, "entitlements": entitlements})
+    return {"status": "passed", "bundle": bundle.name, "format": kind, "slices": slices}
+
+
+def verify_package_entitlements(expanded):
+    """Check the signed bundles extracted from the actual product PKG."""
+    bundles = [verify_entitlements(expanded / f"arrangia-{kind}.pkg" / "Payload" / destination, kind)
+               for kind, destination in FORMATS.items()]
+    return {"status": "passed", "product": "ARRANGIA", "version": VERSION,
+            "method": "codesign inspection of both architectures in the expanded PKG", "bundles": bundles}
 
 
 def set_relocation(path, expected):
@@ -232,12 +285,17 @@ def redact_notary_text(text, secrets):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("verify-input", "set-relocation", "inspect", "verify-installed", "notary-history"))
+    parser.add_argument("command", choices=("verify-input", "verify-entitlements", "verify-package-entitlements",
+                                            "set-relocation", "inspect", "verify-installed", "notary-history"))
     parser.add_argument("path", type=Path)
     parser.add_argument("extra", nargs="?")
     args = parser.parse_args()
     if args.command == "verify-input":
         result = verify_input(args.path)
+    elif args.command == "verify-entitlements":
+        result = verify_entitlements(args.path, args.extra)
+    elif args.command == "verify-package-entitlements":
+        result = verify_package_entitlements(args.path)
     elif args.command == "set-relocation":
         result = set_relocation(args.path, args.extra)
     elif args.command == "inspect":

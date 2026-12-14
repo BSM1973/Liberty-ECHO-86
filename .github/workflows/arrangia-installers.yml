@@ -1,4 +1,4 @@
-name: ARRANGIA — installers from validated v0.3.1
+name: ARRANGIA — installers from validated v0.4.0
 
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ permissions:
   actions: read
 
 env:
-  LIBERTY_VERSION: '0.3.1'
+  LIBERTY_VERSION: '0.4.0'
 
 jobs:
   policy:
@@ -39,7 +39,7 @@ jobs:
         run: |
           bash -n ReleaseCenter/arrangia/macos/package_sign_notarize.sh
           bash -n ReleaseCenter/arrangia/macos/validate_unsigned_install.sh
-      - name: Verify package relocation, receipts and payload checks
+      - name: Verify package relocation, receipts, payload and runtime entitlement checks
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s ReleaseCenter/arrangia/macos -p 'test_*.py' -v
       - name: Preserve existing Release Center policy
         run: python3 ReleaseCenter/tests/test_release_center.py
@@ -56,7 +56,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 150
     concurrency:
-      group: liberty-arrangia-macos-0-3-1
+      group: liberty-arrangia-macos-0-4-0
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -65,27 +65,27 @@ jobs:
       - name: Require exact green source runs and unexpired Mac artifact
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ReleaseCenter/arrangia/import_validated.py --platform macos --qualify-only
+        run: python3 ReleaseCenter/arrangia/import_validated.py --platform macos --expected-version "$LIBERTY_VERSION" --qualify-only
       - name: Download the exact validated Mac archive
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           repository: BSM1973/Liberty-Arrangia
-          run-id: 49280816732
-          artifact-ids: 16748941553
+          run-id: 49334461051
+          artifact-ids: 16782223143
           path: frozen-arrangia
           merge-multiple: true
       - name: Verify hashes, versions, architectures and ad-hoc signatures
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ReleaseCenter/arrangia/import_validated.py --platform macos --input frozen-arrangia --output approved
+        run: python3 ReleaseCenter/arrangia/import_validated.py --platform macos --expected-version "$LIBERTY_VERSION" --input frozen-arrangia --output approved
       - name: Validate the unsigned installer without Apple secrets
         run: bash ReleaseCenter/arrangia/macos/package_sign_notarize.sh --mode unsigned
       - name: Install on the disposable Mac runner and compare the payload
         shell: bash
         run: |
           bash ReleaseCenter/arrangia/macos/validate_unsigned_install.sh \
-            --installer-path "$PWD/release-output/LIBERTY-arrangia-macOS-Universal-v0.3.1-UNSIGNED.pkg" \
+            --installer-path "$PWD/release-output/LIBERTY-arrangia-macOS-Universal-v0.4.0-UNSIGNED.pkg" \
             --approved-dir "$PWD/approved" \
             --evidence-dir "$PWD/release-evidence/macOS"
       - name: Sign, submit once to Apple, staple and verify
@@ -101,7 +101,7 @@ jobs:
         uses: actions/upload-artifact@v4
         id: publishedMac
         with:
-          name: LIBERTY-arrangia-macOS-Universal-v0.3.1-SIGNED-NOTARIZED
+          name: LIBERTY-arrangia-macOS-Universal-v0.4.0-SIGNED-NOTARIZED
           path: |
             release-output/*SIGNED-NOTARIZED.pkg
             release-output/*SIGNED-NOTARIZED.pkg.sha256
@@ -115,7 +115,7 @@ jobs:
           artifact-ids: ${{ steps.publishedMac.outputs.artifact-id }}
           path: verified-macos
           merge-multiple: true
-      - name: Verify the downloaded PKG and its Apple ticket
+      - name: Verify the downloaded PKG, Apple ticket and standalone hosting entitlement
         shell: bash
         run: |
           set -euo pipefail
@@ -127,6 +127,11 @@ jobs:
           /usr/sbin/pkgutil --check-signature "$package"
           /usr/bin/xcrun stapler validate "$package"
           /usr/sbin/spctl --assess --type install --verbose=2 "$package"
+          expanded="$(mktemp -d "$RUNNER_TEMP/arrangia-downloaded-pkg.XXXXXX")"
+          trap 'rm -rf "$expanded"' EXIT
+          /usr/sbin/pkgutil --expand-full "$package" "$expanded/payload"
+          /usr/bin/python3 ReleaseCenter/arrangia/macos/package_support.py verify-package-entitlements \
+            "$expanded/payload" > release-evidence/macOS/downloaded-package-entitlements.json
       - name: Retain import, installation and notarization evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -151,7 +156,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     concurrency:
-      group: liberty-arrangia-windows-0-3-1
+      group: liberty-arrangia-windows-0-4-0
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -160,20 +165,20 @@ jobs:
       - name: Require exact green source runs and unexpired Windows artifact
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python ReleaseCenter/arrangia/import_validated.py --platform windows --qualify-only
+        run: python ReleaseCenter/arrangia/import_validated.py --platform windows --expected-version "$env:LIBERTY_VERSION" --qualify-only
       - name: Download the exact validated Windows archive
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           repository: BSM1973/Liberty-Arrangia
-          run-id: 49280816732
-          artifact-ids: 16749151487
+          run-id: 49334461051
+          artifact-ids: 16779463961
           path: frozen-arrangia
           merge-multiple: true
       - name: Verify archive and PE identities without recompilation
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python ReleaseCenter/arrangia/import_validated.py --platform windows --input frozen-arrangia --output approved
+        run: python ReleaseCenter/arrangia/import_validated.py --platform windows --expected-version "$env:LIBERTY_VERSION" --input frozen-arrangia --output approved
       - name: Build Inno Setup installer and verified Microsoft prerequisites
         shell: pwsh
         run: ./ReleaseCenter/arrangia/windows/build.ps1 -ApprovedDir approved -OutputDir release-output -EvidenceDir release-evidence/windows
@@ -184,7 +189,7 @@ jobs:
         uses: actions/upload-artifact@v4
         id: publishedWindows
         with:
-          name: LIBERTY-arrangia-Windows-x64-v0.3.1-EXE-UNSIGNED
+          name: LIBERTY-arrangia-Windows-x64-v0.4.0-EXE-UNSIGNED
           path: |
             release-output/*.exe
             release-output/*.exe.sha256

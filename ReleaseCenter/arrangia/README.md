@@ -1,4 +1,4 @@
-# ARRANGIA — installateurs de la version 0.3.1
+# ARRANGIA — installateurs de la version 0.4.0
 
 Cette procédure du **Liberty Release Center** importe les binaires déjà validés
 de `BSM1973/Liberty-Arrangia`. Elle ne compile ni le plugin, ni JUCE, ni son
@@ -6,11 +6,34 @@ interface. Les certificats restent dans les secrets du dépôt du Release Center
 
 ## Source figée
 
-- Commit produit : `846e8f6d4236aecce0b91d1e887bd2de941a07ca`.
-- [Compilation native et qualification, passe 6](https://github.com/BSM1973/Liberty-Arrangia/actions/runs/49280816732).
-- [Qualification de l’interface, passe 10](https://github.com/BSM1973/Liberty-Arrangia/actions/runs/49280817058).
-- Artefact macOS universel : `16748941553`.
-- Artefact Windows x64 : `16749151487`.
+- Commit produit : `68087a1830ad2137bfcfd4a703189f152eebe981`.
+- [Compilation native et qualification, passe 11](https://github.com/BSM1973/Liberty-Arrangia/actions/runs/49334461051).
+- [Qualification de l’interface](https://github.com/BSM1973/Liberty-Arrangia/actions/runs/49334460800).
+- Révision JUCE : `e929d107f59a7d14d826236bbe66fcc4ee46fdc8`.
+- Artefact macOS universel : `16782223143`, `ARRANGIA-macOS-universal-unsigned-development-11`.
+- Artefact Windows x64 : `16779463961`, `ARRANGIA-Windows-x64-unsigned-development-11`.
+
+Les deux workflows ont réussi sur ce même commit `main`, événement `push`.
+Les archives de distribution internes sont figées par leurs SHA256 :
+
+| Archive | SHA256 | Charge décompressée |
+|---|---|---|
+| `ARRANGIA-0.4.0-macOS-universal-unsigned-development.zip` | `4d714c38ca7544711d82d0b1bde1f2c115d42a5cbfb443ecfe70a1701308b97c` | 66 682 498 octets, 17 fichiers |
+| `ARRANGIA-0.4.0-Windows-x64-unsigned-development.zip` | `67383344af0d708c7d6a16c2abfd85c3a61f852194c79098d0676bf4451551c6` | 16 624 943 octets, 6 fichiers |
+
+Les trois bundles Mac sont universels `x86_64`/`arm64`, version `0.4.0`, avec un
+minimum macOS `11.0` pour chaque architecture. L’AU conserve `aumu/Arng/Lbms`
+et sa version empaquetée vaut `1024`. Les deux binaires Windows sont x64,
+version PE `0.4.0.0`, construits avec MSVC `14.44.35207` ; les prérequis
+Microsoft prévus sont conservés. Les deux archives passent les limites et la
+liste exacte de fichiers de l’importateur, sans relâcher les contrôles.
+
+Les jobs passent `--expected-version 0.4.0` à l’importateur pour refuser une
+approbation d’une autre version avant tout appel API. Les identifiants produit,
+reçus Mac, AppId Windows et destinations sont conservés pour permettre la mise à
+jour des installations existantes. Les artefacts
+`ARRANGIA-hosted-test-fixture-*` servent uniquement à la CI produit ; ils ne font
+jamais partie des archives approuvées ni des installateurs.
 
 `approved-build.json` conserve les identifiants, les noms et les SHA256 des
 archives approuvées. L’import contrôle les runs réussis, leur dépôt, leur commit,
@@ -22,8 +45,8 @@ Il n’existe aucun choix automatique du « dernier build » ni fallback de comp
 
 | Système | Fichier | Contenu |
 |---|---|---|
-| macOS 11+, Intel et Apple Silicon | `LIBERTY-arrangia-macOS-Universal-v0.3.1-SIGNED-NOTARIZED.pkg` | AU, VST3 et application autonome, formats sélectionnables |
-| Windows 10/11, x64 | `LIBERTY-arrangia-Windows-x64-v0.3.1-UNSIGNED.exe` | VST3 et application autonome, désinstallateur Windows |
+| macOS 11+, Intel et Apple Silicon | `LIBERTY-arrangia-macOS-Universal-v0.4.0-SIGNED-NOTARIZED.pkg` | AU, VST3 et application autonome, formats sélectionnables |
+| Windows 10/11, x64 | `LIBERTY-arrangia-Windows-x64-v0.4.0-UNSIGNED.exe` | VST3 et application autonome, désinstallateur Windows |
 
 Les noms ci-dessus désignent les sorties attendues. Seuls les artefacts d’un
 workflow réussi constituent les livrables qualifiés. Le nom `SIGNED-NOTARIZED`
@@ -53,7 +76,7 @@ Microsoft ne constitue pas une signature de l’installateur ARRANGIA.
 
 ## Lancement
 
-Workflow : [ARRANGIA — installers from validated v0.3.1](https://github.com/BSM1973/Liberty-ECHO-86/actions/workflows/arrangia-installers.yml).
+Workflow : [ARRANGIA — installers from validated v0.4.0](https://github.com/BSM1973/Liberty-ECHO-86/actions/workflows/arrangia-installers.yml).
 
 Le lancement manuel sur `main` expose deux cases :
 
@@ -83,6 +106,31 @@ puis soumet ce PKG une seule fois et attend le résultat de cette soumission. Le
 ne lance pas le code du plugin avec les secrets Apple. Les PKG intermédiaires et
 la réponse Apple restent dans les preuves, avec une désignation de candidat.
 
+### Autorisation macOS de charger des instruments tiers
+
+La signature de distribution conserve **Hardened Runtime**. Seule
+`ARRANGIA.app` reçoit l’entitlement booléen
+`com.apple.security.cs.disable-library-validation=true`, défini dans
+`macos/Standalone.entitlements.plist`. Il permet au processus autonome de
+charger un instrument signé par un autre développeur. Aucune exception JIT,
+mémoire exécutable non signée ou injection de bibliothèques n’est ajoutée.
+Les bundles AU et VST3 ne reçoivent aucun entitlement ; les plugins chargés dans
+une DAW héritent des permissions du processus hôte.
+
+`package_support.py` relit avec `codesign` les entitlements de **chacune des deux
+architectures**, exige la signature Developer ID avec horodatage sécurisé et
+Hardened Runtime, puis rejette toute clé inattendue ou manquante. Ce contrôle
+s’applique aux bundles signés, au contenu du PKG avant notarisation, à celui du
+PKG agrafé, puis au PKG réellement téléchargé depuis l’artefact final.
+
+Les preuves comprennent `*-entitlements.json`,
+`package-entitlements-before-notary.json`, `package-entitlements-final.json` et
+`downloaded-package-entitlements.json`. Chaque rapport énumère les architectures
+et les entitlements effectivement lus. Les tests portables utilisent des sorties
+`codesign` simulées pour vérifier les refus ; seul le job Mac vérifie une vraie
+signature. Ce contrôle ne prétend pas valider l’exécution de tous les instruments
+tiers ni leurs exigences particulières.
+
 Sur Windows, les contrôles installent le produit, comparent les fichiers installés
 aux originaux, puis vérifient la désinstallation et la conservation des données
 étrangères au produit. Après mise à disposition de chaque artefact final, le
@@ -111,3 +159,5 @@ tests d’installation ne remplacent pas un essai d’écoute dans chaque DAW.
 - [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
 - [Installations 64 bits avec Inno Setup](https://jrsoftware.org/ishelp/topic_32vs64bitinstalls.htm).
 - [Packaging macOS, documentation Apple](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution).
+- [Exception de validation des bibliothèques, documentation Apple](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation).
+- [Hardened Runtime et héritage des entitlements, documentation Apple](https://developer.apple.com/documentation/security/hardened-runtime).

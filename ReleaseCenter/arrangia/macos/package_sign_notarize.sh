@@ -30,8 +30,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$mode" == unsigned || "$mode" == sign ]] || { usage; exit 2; }
 [[ "$(uname -s)" == Darwin ]] || fail "This packager requires macOS and Apple's packaging tools."
-version="${LIBERTY_VERSION:-0.3.1}"
-[[ "$version" == 0.3.1 ]] || fail "This importer/packager is pinned to qualified ARRANGIA 0.3.1."
+version="${LIBERTY_VERSION:-0.4.0}"
+[[ "$version" == 0.4.0 ]] || fail "This importer/packager is pinned to qualified ARRANGIA 0.4.0."
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 approved_dir="$(cd "$approved_dir" && pwd -P)"
 output_dir="$(/usr/bin/python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "$output_dir")"
@@ -156,14 +156,22 @@ for spec in 'au:component:Library/Audio/Plug-Ins/Components' 'vst3:vst3:Library/
   # every account after installation, including the intermediate Library path.
   /usr/bin/find "$root" -type d -exec chmod 755 {} +
   if [[ "$mode" == sign ]]; then
-    /usr/bin/codesign --force --deep --options runtime --timestamp \
-      --keychain "$keychain" --sign "$app_identity" "$root/$relative"
+    # In-process AU/VST3 plugins inherit their DAW's entitlements. Only the
+    # standalone executable grants permission to load another developer's code.
+    signing_options=(--force --deep --options runtime --timestamp
+      --keychain "$keychain" --sign "$app_identity")
+    if [[ "$kind" == standalone ]]; then
+      signing_options+=(--entitlements "$script_dir/Standalone.entitlements.plist")
+    fi
+    /usr/bin/codesign "${signing_options[@]}" "$root/$relative"
     /usr/bin/codesign --verify --deep --strict --verbose=2 "$root/$relative" > "$evidence_dir/$kind-verify.log" 2>&1
     /usr/bin/codesign --display --verbose=4 "$root/$relative" > "$evidence_dir/$kind-signature.log" 2>&1
     grep -Fq 'Authority=Developer ID Application:' "$evidence_dir/$kind-signature.log" || fail "Missing Developer ID authority: $kind"
     grep -Fxq "TeamIdentifier=$APPLE_NOTARY_TEAM_ID" "$evidence_dir/$kind-signature.log" || fail "Wrong signing team: $kind"
     grep -Eq 'flags=.*runtime' "$evidence_dir/$kind-signature.log" || fail "Hardened runtime not enabled: $kind"
     grep -q '^Timestamp=' "$evidence_dir/$kind-signature.log" || fail "No secure timestamp: $kind"
+    /usr/bin/python3 "$script_dir/package_support.py" verify-entitlements "$root/$relative" "$kind" \
+      > "$evidence_dir/$kind-entitlements.json"
   fi
   component_plist="$evidence_dir/$kind-components.plist"
   /usr/bin/pkgbuild --analyze --root "$root" "$component_plist"
@@ -201,6 +209,10 @@ fi
 # Inspect the actual product archive, including each payload and distinct receipt.
 /usr/sbin/pkgutil --expand-full "$package" "$work_dir/expanded"
 /usr/bin/python3 "$script_dir/package_support.py" inspect "$work_dir/expanded" "$work_dir/roots" > "$evidence_dir/package-structure.json"
+if [[ "$mode" == sign ]]; then
+  /usr/bin/python3 "$script_dir/package_support.py" verify-package-entitlements "$work_dir/expanded" \
+    > "$evidence_dir/package-entitlements-before-notary.json"
+fi
 /usr/bin/python3 "$script_dir/package_support.py" verify-input "$approved_dir" > "$evidence_dir/approved-unchanged.json"
 (cd "$(dirname "$package")" && /usr/bin/shasum -a 256 "$(basename "$package")") > "$package.sha256"
 if [[ "$mode" == unsigned ]]; then
@@ -305,12 +317,15 @@ cp "$package" "$stapled"
 /usr/sbin/pkgutil --check-signature "$stapled" > "$evidence_dir/installer-signature-final.log" 2>&1
 grep -Fq 'Developer ID Installer:' "$evidence_dir/installer-signature-final.log" || fail "Final installer authority missing."
 grep -Fq "($APPLE_NOTARY_TEAM_ID)" "$evidence_dir/installer-signature-final.log" || fail "Final installer team mismatch."
+/usr/sbin/pkgutil --expand-full "$stapled" "$work_dir/stapled-expanded"
+/usr/bin/python3 "$script_dir/package_support.py" verify-package-entitlements "$work_dir/stapled-expanded" \
+  > "$evidence_dir/package-entitlements-final.json"
 final="$output_dir/$stem-SIGNED-NOTARIZED.pkg"
 mv "$stapled" "$final"
 (cd "$output_dir" && /usr/bin/shasum -a 256 "$(basename "$final")") > "$final.sha256"
 cp "$final.sha256" "$evidence_dir/qualified-package.sha256"
 cp "$approved_dir/source-manifest.json" "$output_dir/ARRANGIA-macOS-source-manifest.json"
-printf '{"status":"Accepted","submission_id":"%s","stapled":true,"gatekeeper":true,"installer":"%s"}\n' \
+printf '{"status":"Accepted","submission_id":"%s","stapled":true,"gatekeeper":true,"runtime_entitlements_verified":true,"installer":"%s"}\n' \
   "$submission_id" "$(basename "$final")" > "$evidence_dir/release-result.json"
 [[ -z "${GITHUB_OUTPUT:-}" ]] || printf 'signed_pkg=%s\nsubmission_id=%s\n' "$final" "$submission_id" >> "$GITHUB_OUTPUT"
 echo "Signed, Apple Accepted, stapled and Gatekeeper-verified: $(basename "$final")"

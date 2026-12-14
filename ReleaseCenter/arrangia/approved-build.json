@@ -1,44 +1,57 @@
 {
   "schema_version": 1,
   "product": "ARRANGIA",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "source_repository": "BSM1973/Liberty-Arrangia",
-  "source_sha": "846e8f6d4236aecce0b91d1e887bd2de941a07ca",
+  "source_sha": "68087a1830ad2137bfcfd4a703189f152eebe981",
   "source_branch": "main",
   "source_event": "push",
   "juce_revision": "e929d107f59a7d14d826236bbe66fcc4ee46fdc8",
   "qualification_runs": {
     "native": {
-      "id": 49280816732,
+      "id": 49334461051,
       "name": "Native AU VST3 and Standalone",
       "workflow_path": ".github/workflows/native.yml"
     },
     "ui": {
-      "id": 49280817058,
+      "id": 49334460800,
       "name": "UI build and checks",
       "workflow_path": ".github/workflows/ui.yml"
     }
   },
   "artifacts": {
     "macos": {
-      "id": 16748941553,
-      "name": "ARRANGIA-macOS-universal-unsigned-development-6",
-      "filename": "ARRANGIA-0.3.1-macOS-universal-unsigned-development.zip",
-      "sha256": "f402c21f21274f1cc1c75be0983d087dea397f5e21011e85e945c0632c1f9bf2",
-      "root_prefix": "ARRANGIA-0.3.1-macOS-universal-unsigned-development/",
-      "architectures": ["x86_64", "arm64"],
+      "id": 16782223143,
+      "name": "ARRANGIA-macOS-universal-unsigned-development-11",
+      "filename": "ARRANGIA-0.4.0-macOS-universal-unsigned-development.zip",
+      "sha256": "4d714c38ca7544711d82d0b1bde1f2c115d42a5cbfb443ecfe70a1701308b97c",
+      "root_prefix": "ARRANGIA-0.4.0-macOS-universal-unsigned-development/",
+      "architectures": [
+        "x86_64",
+        "arm64"
+      ],
       "minimum_os": "11.0"
     },
     "windows": {
-      "id": 16749151487,
-      "name": "ARRANGIA-Windows-x64-unsigned-development-6",
-      "filename": "ARRANGIA-0.3.1-Windows-x64-unsigned-development.zip",
-      "sha256": "3540caaa11b17b869335048aaafdc4ed5293f90ac29618cad41bd53adf31fa87",
+      "id": 16779463961,
+      "name": "ARRANGIA-Windows-x64-unsigned-development-11",
+      "filename": "ARRANGIA-0.4.0-Windows-x64-unsigned-development.zip",
+      "sha256": "67383344af0d708c7d6a16c2abfd85c3a61f852194c79098d0676bf4451551c6",
       "root_prefix": "",
-      "architectures": ["x86_64"],
-      "runtime_requirements": ["Microsoft Edge WebView2 Evergreen Runtime", "Microsoft Visual C++ v14 x64 Runtime (toolset 14.44 or newer)"]
+      "architectures": [
+        "x86_64"
+      ],
+      "runtime_requirements": [
+        "Microsoft Edge WebView2 Evergreen Runtime",
+        "Microsoft Visual C++ v14 x64 Runtime (toolset 14.44 or newer)"
+      ]
     }
   },
   "bundle_identifier": "com.libertymusicsoftware.arrangia",
-  "audio_unit": {"type": "aumu", "subtype": "Arng", "manufacturer": "Lbms", "version": 769}
+  "audio_unit": {
+    "type": "aumu",
+    "subtype": "Arng",
+    "manufacturer": "Lbms",
+    "version": 1024
+  }
 }

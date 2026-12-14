@@ -26,8 +26,10 @@ if not re.fullmatch(r"[A-Za-z0-9_-]+", slug):
 for key in ("target", "product_name", "cmake_source"):
     if "\n" in item[key] or "\r" in item[key]:
         raise SystemExit(f"Invalid new line in {key}")
-if slug != "magneto-legends" or not all(item.get(k) for k in ("source_ref","qualification_runs","macos_distribution_artifact")):
+if slug not in {"magneto-legends", "spectral-studio"} or not all(item.get(k) for k in ("source_ref","qualification_runs","macos_distribution_artifact")):
     raise SystemExit("NO RECOMPILATION: register a qualified binary and import adapter before notarization")
+if slug == "spectral-studio" and not item.get("windows_distribution_artifact"):
+    raise SystemExit("NO RECOMPILATION: the qualified Windows binary artifact is required")
 source_ref = item["source_ref"]
 if source_ref != "main" and not re.fullmatch(r"[a-f0-9]{40}", source_ref):
     raise SystemExit("Invalid pinned source SHA")
@@ -42,7 +44,11 @@ values = {
     "target": item["target"],
     "version": version,
     "juce_checkout": str(item["juce_checkout"]).lower(),
-    "standalone": str(item["standalone"]).lower()
+    "standalone": str(item["standalone"]).lower(),
+    "source_run": item["qualification_runs"][0],
+    "windows_source_run": item.get("windows_source_run", item["qualification_runs"][0]),
+    "macos_distribution_artifact": item["macos_distribution_artifact"],
+    "windows_distribution_artifact": item.get("windows_distribution_artifact", "")
 }
 output = Path(os.environ["GITHUB_OUTPUT"])
 with output.open("a", encoding="utf-8") as out:

@@ -26,6 +26,34 @@
     "juce_checkout": false,
     "standalone": false
   },
+  "spectral-studio": {
+    "repository": "BSM1973/Liberty-Spectral-Studio",
+    "product_name": "Liberty Spectral Studio",
+    "cmake_source": ".",
+    "target": "LibertySpectralStudio",
+    "version": "0.1.1",
+    "juce_checkout": false,
+    "standalone": true,
+    "source_ref": "9cdbf66f29204c7fb54d290f3ae79b32d1d1b0d4",
+    "qualification_runs": [49288498805],
+    "macos_distribution_artifact": 16752596330,
+    "macos_distribution_digest": "sha256:95eb36c795efc381a18d2f040dadf7ef73d7476c2b6ca0626e7733375dd69681",
+    "windows_distribution_artifact": 16751885117,
+    "windows_source_ref": "2544dc230b9672074dd831c374ab4ac71c4edf36",
+    "windows_source_run": 49286734667,
+    "windows_distribution_digest": "sha256:0432f1fc8303716871d47c6403cd9b2ca81abcf8d7c3704578df5a76208e38df",
+    "windows_qualification": {
+      "run_conclusion": "failure",
+      "successful_jobs": {
+        "Audio regression tests": 151643266119,
+        "Interface and real audio workflow": 151643405140,
+        "Windows x64 VST3 Standalone": 151643979727
+      },
+      "unrelated_failure_job": 151643979679,
+      "unrelated_failure_step": "Package macOS bundles",
+      "failure_log_contains": "lipo: unknown architecture specification flag: dist/stage/Liberty-Spectral-Studio/Liberty Spectral Studio.component/Contents/MacOS/Liberty Spectral Studio in specifying -verify_arch operation"
+    }
+  },
   "magneto-legends": {
     "repository": "BSM1973/Liberty-Magneto-Legends",
     "product_name": "MAGNETO LEGENDS",

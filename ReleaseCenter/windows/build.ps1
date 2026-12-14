@@ -8,6 +8,7 @@ $slug=$env:LIBERTY_SLUG
 $version=$env:LIBERTY_VERSION
 if (!$name -or !$target -or !$slug -or !$version) { throw "Release metadata is missing" }
 $base=Join-Path $root "build/${target}_artefacts/Release"
+if ($env:LIBERTY_BINARY_ROOT) { $base=[IO.Path]::GetFullPath($env:LIBERTY_BINARY_ROOT) }
 $bundle=Join-Path $base "VST3/$name.vst3"
 if (!(Test-Path -LiteralPath $bundle -PathType Container)) { throw "VST3 bundle not found: $bundle" }
 $binary=Get-ChildItem -LiteralPath $bundle -Recurse -File -Filter '*.vst3' | Where-Object { $_.DirectoryName -like '*x86_64-win*' } | Select-Object -First 1
@@ -35,7 +36,9 @@ if (!$iscc) {
   $iscc=$paths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
 }
 if (!$iscc) { throw "Inno Setup compiler not found" }
-& $iscc "ReleaseCenter/windows/Liberty.iss"
+$definition="ReleaseCenter/windows/Liberty.iss"
+if ($slug -eq "spectral-studio") { $definition="ReleaseCenter/windows/SpectralStudio.iss" }
+& $iscc $definition
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
 $installer=Join-Path $out "LIBERTY-$slug-Windows-x64-v$version-UNSIGNED.exe"
 if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw "Missing installer: $installer" }

@@ -13,6 +13,7 @@ on:
           - echo-86
           - organix
           - magneto-legends
+          - spectral-studio
       build_windows:
         description: "Construire aussi un nouvel installateur Windows (uniquement si nécessaire)"
         type: boolean
@@ -33,6 +34,10 @@ permissions:
   contents: read
   actions: read
 
+concurrency:
+  group: liberty-release-center
+  cancel-in-progress: false
+
 jobs:
   policy:
     name: NO RECOMPILATION — release policy
@@ -44,12 +49,13 @@ jobs:
       - run: |
           set -euo pipefail
           python3 ReleaseCenter/tests/test_release_center.py
+          python3 ReleaseCenter/tests/test_spectral_import.py
           bash -n ReleaseCenter/macos/import_magneto.sh
           bash -n ReleaseCenter/macos/sign_notarize.sh
   select:
     needs: policy
     # Maintenance must not rebuild ORGANIX or submit a second notarization.
-    if: github.event_name == 'workflow_dispatch' || (contains(github.event.head_commit.message, '[release magneto-legends]') && !contains(github.event.head_commit.message, '[release-center-maintenance]'))
+    if: github.event_name == 'workflow_dispatch' || ((contains(github.event.head_commit.message, '[release magneto-legends]') || contains(github.event.head_commit.message, '[release spectral-studio]')) && !contains(github.event.head_commit.message, '[release-center-maintenance]'))
     name: Choose an approved Liberty product
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -63,6 +69,10 @@ jobs:
       version: ${{ steps.metadata.outputs.version }}
       juce_checkout: ${{ steps.metadata.outputs.juce_checkout }}
       standalone: ${{ steps.metadata.outputs.standalone }}
+      source_run: ${{ steps.metadata.outputs.source_run }}
+      windows_source_run: ${{ steps.metadata.outputs.windows_source_run }}
+      macos_distribution_artifact: ${{ steps.metadata.outputs.macos_distribution_artifact }}
+      windows_distribution_artifact: ${{ steps.metadata.outputs.windows_distribution_artifact }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,7 +86,7 @@ jobs:
       - name: Resolve approved Liberty plugin
         id: metadata
         env:
-          LIBERTY_PLUGIN: ${{ inputs.plugin || 'magneto-legends' }}
+          LIBERTY_PLUGIN: ${{ inputs.plugin || (contains(github.event.head_commit.message, '[release spectral-studio]') && 'spectral-studio') || 'magneto-legends' }}
           LIBERTY_VERSION: ${{ inputs.version || '' }}
         run: python3 ReleaseCenter/resolve.py
       - name: Require exact candidate CI approval before release
@@ -94,25 +104,34 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Import exact approved Magneto distribution (no Apple secrets)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Import exact approved distribution (no Apple secrets)
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          repository: BSM1973/Liberty-Magneto-Legends
-          run-id: 48764932931
-          artifact-ids: 16513031329
+          repository: ${{ needs.select.outputs.repository }}
+          run-id: ${{ needs.select.outputs.source_run }}
+          artifact-ids: ${{ needs.select.outputs.macos_distribution_artifact }}
           path: approved-distribution
+          merge-multiple: true
       - name: Verify and preserve exact AU/VST3 for signing (no Apple secrets)
+        if: needs.select.outputs.slug == 'magneto-legends'
         shell: bash
         env:
           LIBERTY_SOURCE_REF: ${{ needs.select.outputs.source_ref }}
           LIBERTY_VERSION: ${{ needs.select.outputs.version }}
         run: bash ReleaseCenter/macos/import_magneto.sh
+      - name: Verify exact Spectral AU/VST3/application (no Apple secrets, no recompilation)
+        if: needs.select.outputs.slug == 'spectral-studio'
+        run: python3 ReleaseCenter/import_spectral.py macos
       - name: Apple Developer ID signing and notarization
         env:
           LIBERTY_PRODUCT_NAME: ${{ needs.select.outputs.product_name }}
           LIBERTY_SLUG: ${{ needs.select.outputs.slug }}
           LIBERTY_VERSION: ${{ needs.select.outputs.version }}
+          LIBERTY_STANDALONE: ${{ needs.select.outputs.standalone }}
           APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
           APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
           APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
@@ -134,24 +153,24 @@ jobs:
           path: |
             release-output/*.pkg
             release-output/*.sha256
+            release-output/*PROVENANCE.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 60
-      - name: Verify downloaded signed Magneto package
-        if: needs.select.outputs.slug == 'magneto-legends'
+      - name: Verify downloaded signed package
         uses: actions/download-artifact@v4
         with:
           artifact-ids: ${{ steps.publishedMac.outputs.artifact-id }}
           path: verified-macos
           merge-multiple: true
-      - name: Final Magneto delivery checks
-        if: needs.select.outputs.slug == 'magneto-legends'
+      - name: Final delivery checks
         shell: bash
         env:
           LIBERTY_VERSION: ${{ needs.select.outputs.version }}
+          LIBERTY_SLUG: ${{ needs.select.outputs.slug }}
         run: |
           set -euo pipefail
-          name="LIBERTY-magneto-legends-macOS-Universal-v$LIBERTY_VERSION-SIGNED-NOTARIZED.pkg"
+          name="LIBERTY-$LIBERTY_SLUG-macOS-Universal-v$LIBERTY_VERSION-SIGNED-NOTARIZED.pkg"
           cmp "release-output/$name" "verified-macos/$name"
           (cd verified-macos && shasum -a 256 -c "$name.sha256")
           /usr/sbin/pkgutil --check-signature "verified-macos/$name"
@@ -160,7 +179,7 @@ jobs:
 
   windows-build:
     # Never rebuild Windows solely for a macOS notarization request.
-    if: github.event_name == 'workflow_dispatch' && inputs.build_windows == true
+    if: needs.select.outputs.slug != 'spectral-studio' && github.event_name == 'workflow_dispatch' && inputs.build_windows == true
     name: Windows x64 VST3 installer (.exe, unsigned)
     needs: select
     runs-on: windows-2022
@@ -258,3 +277,75 @@ jobs:
           "Artifact: $name" | Out-File -Append $env:GITHUB_STEP_SUMMARY
           "SHA256: $dlHash" | Out-File -Append $env:GITHUB_STEP_SUMMARY
           "Note: Windows EXE is unsigned (no Authenticode yet)." | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+  windows-package:
+    # Import the qualified product build; never invoke CMake or compile native code.
+    if: needs.select.outputs.slug == 'spectral-studio'
+    name: Spectral Windows installer from qualified binaries (no recompilation)
+    needs: select
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download exact qualified Windows distribution
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ needs.select.outputs.repository }}
+          run-id: ${{ needs.select.outputs.windows_source_run }}
+          artifact-ids: ${{ needs.select.outputs.windows_distribution_artifact }}
+          path: approved-distribution
+          merge-multiple: true
+      - name: Check source SHA, run, version, SHA256 and PE architecture
+        run: python ReleaseCenter/import_spectral.py windows
+      - name: Package existing Windows VST3 and standalone
+        shell: pwsh
+        env:
+          LIBERTY_PRODUCT_NAME: ${{ needs.select.outputs.product_name }}
+          LIBERTY_TARGET: ${{ needs.select.outputs.target }}
+          LIBERTY_SLUG: ${{ needs.select.outputs.slug }}
+          LIBERTY_VERSION: ${{ needs.select.outputs.version }}
+          LIBERTY_STANDALONE: ${{ needs.select.outputs.standalone }}
+        run: ./ReleaseCenter/windows/package_spectral.ps1
+      - name: Install, compare exact binaries, and uninstall
+        shell: pwsh
+        env:
+          LIBERTY_VERSION: ${{ needs.select.outputs.version }}
+        run: ./ReleaseCenter/windows/test_spectral_installer.ps1 -InstallerPath "release-output/LIBERTY-spectral-studio-Windows-x64-v$env:LIBERTY_VERSION-UNSIGNED.exe"
+      - name: Publish verified Windows installer
+        id: publishedWindows
+        uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-spectral-studio-Windows-x64-EXE-UNSIGNED
+          path: |
+            release-output/*.exe
+            release-output/*.sha256
+            release-output/*PROVENANCE.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 60
+      - name: Download published Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.publishedWindows.outputs.artifact-id }}
+          path: verified-windows
+          merge-multiple: true
+      - name: Verify published installer SHA256
+        shell: pwsh
+        env:
+          LIBERTY_VERSION: ${{ needs.select.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "LIBERTY-spectral-studio-Windows-x64-v$env:LIBERTY_VERSION-UNSIGNED.exe"
+          $source = (Get-FileHash -LiteralPath "release-output/$name" -Algorithm SHA256).Hash
+          $download = (Get-FileHash -LiteralPath "verified-windows/$name" -Algorithm SHA256).Hash
+          if ($source -ne $download) { throw 'Published Windows installer SHA256 mismatch' }
+          "### Spectral Windows installer verified" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          "Qualified native binaries preserved; installation and uninstallation passed." | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          "SHA256: $download" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          "Windows installer has no Authenticode signature." | Out-File -Append $env:GITHUB_STEP_SUMMARY

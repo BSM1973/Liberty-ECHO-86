@@ -7,7 +7,7 @@ catalog=json.loads((root/"catalog.json").read_text(encoding="utf-8"))
 wf=(root.parent/".github/workflows/liberty-release-center.yml").read_text(encoding="utf-8")
 mac=(root/"macos/sign_notarize.sh").read_text(encoding="utf-8")
 windows=(root/"windows/Liberty.iss").read_text(encoding="utf-8")
-assert set(catalog)=={"echo-86","pedal-legends","organix","magneto-legends"}
+assert set(catalog)=={"echo-86","pedal-legends","organix","magneto-legends","spectral-studio"}
 for slug,info in catalog.items():
     assert info["repository"].startswith("BSM1973/")
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",info["version"])
@@ -41,7 +41,7 @@ assert re.fullmatch(r"[a-f0-9]{40}",catalog["magneto-legends"]["source_ref"])
 assert len(catalog["magneto-legends"]["qualification_runs"]) == 3
 assert "Require exact candidate CI approval before release" in wf
 assert catalog["magneto-legends"]["macos_distribution_artifact"] == 16513031329
-assert "Import exact approved Magneto distribution" in wf
+assert "Import exact approved distribution" in wf
 assert "Checkout selected public Liberty plugin" not in wf.split("  sign-notarize:",1)[1].split("  windows-build:",1)[0]
 assert "[release-center-maintenance]" in wf
 assert "bash ReleaseCenter/macos/import_magneto.sh" in wf
@@ -57,11 +57,32 @@ with tempfile.TemporaryDirectory() as d:
         output = Path(d)/slug
         env = dict(os.environ, LIBERTY_PLUGIN=slug, LIBERTY_VERSION="", GITHUB_OUTPUT=str(output))
         result = subprocess.run([sys.executable, str(root/"resolve.py")], env=env, capture_output=True, text=True)
-        if slug == "magneto-legends":
+        if slug in {"magneto-legends", "spectral-studio"}:
             assert result.returncode == 0, result.stderr
-            assert "source_ref=c07fa313c1969c9f5c0c85b46e34eb067aba61a1" in output.read_text()
+            assert f"source_ref={catalog[slug]['source_ref']}" in output.read_text()
+            assert f"source_run={catalog[slug]['qualification_runs'][0]}" in output.read_text()
         else:
             assert result.returncode != 0 and not output.exists()
             assert "NO RECOMPILATION" in result.stderr
 assert "needs: policy" in wf
+spectral = catalog["spectral-studio"]
+assert spectral["repository"] == "BSM1973/Liberty-Spectral-Studio"
+assert spectral["product_name"] == "Liberty Spectral Studio"
+assert spectral["standalone"] is True
+assert spectral["version"] == "0.1.1"
+assert re.fullmatch(r"[a-f0-9]{40}", spectral["source_ref"])
+assert len(spectral["qualification_runs"]) == 1 and spectral["qualification_runs"][0] > 0
+assert spectral["macos_distribution_artifact"] > 0 and spectral["windows_distribution_artifact"] > 0
+assert re.fullmatch(r"sha256:[a-f0-9]{64}", spectral["macos_distribution_digest"])
+assert re.fullmatch(r"sha256:[a-f0-9]{64}", spectral["windows_distribution_digest"])
+assert spectral["windows_source_run"] == 49286734667
+assert spectral["windows_qualification"]["successful_jobs"]["Windows x64 VST3 Standalone"] == 151643979727
+assert "[release spectral-studio]" in wf
+assert "python3 ReleaseCenter/import_spectral.py macos" in wf
+assert "python ReleaseCenter/import_spectral.py windows" in wf
+assert "needs.select.outputs.slug != 'spectral-studio'" in wf.split("  windows-build:",1)[1]
+assert "cmake -" not in wf.split("  windows-package:",1)[1].lower()
+assert "cancel-in-progress: false" in wf
+assert "run-id: ${{ needs.select.outputs.windows_source_run }}" in wf
+assert "LIBERTY_STANDALONE" in mac and "app.zip:app:Applications" in mac
 print("PASS: Release Center catalog, isolation, notarization and fail-closed no-recompile gates")

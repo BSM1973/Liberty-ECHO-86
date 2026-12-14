@@ -1,0 +1,221 @@
+name: ARRANGIA — installers from validated v0.3.1
+
+on:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: "Signer et notariser le PKG Mac depuis les binaires validés"
+        type: boolean
+        default: true
+      windows:
+        description: "Créer un EXE Windows seulement si aucun installateur qualifié n’existe"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/arrangia-installers.yml'
+      - 'ReleaseCenter/arrangia/**'
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  LIBERTY_VERSION: '0.3.1'
+
+jobs:
+  policy:
+    name: Validate ARRANGIA import and packaging policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check frozen provenance and archive validation
+        run: python3 -m unittest discover -s ReleaseCenter/arrangia/tests -p 'test_*.py' -v
+      - name: Check macOS packaging syntax
+        run: |
+          bash -n ReleaseCenter/arrangia/macos/package_sign_notarize.sh
+          bash -n ReleaseCenter/arrangia/macos/validate_unsigned_install.sh
+      - name: Verify package relocation, receipts and payload checks
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s ReleaseCenter/arrangia/macos -p 'test_*.py' -v
+      - name: Preserve existing Release Center policy
+        run: python3 ReleaseCenter/tests/test_release_center.py
+
+  macos:
+    name: Import, package and notarize the validated universal binaries
+    needs: policy
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.macos == true) ||
+       (github.event_name == 'push' &&
+        contains(github.event.head_commit.message, '[release arrangia]') &&
+        !contains(github.event.head_commit.message, '[release-center-maintenance]')))
+    runs-on: macos-15
+    timeout-minutes: 150
+    concurrency:
+      group: liberty-arrangia-macos-0-3-1
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require exact green source runs and unexpired Mac artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ReleaseCenter/arrangia/import_validated.py --platform macos --qualify-only
+      - name: Download the exact validated Mac archive
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-Arrangia
+          run-id: 49280816732
+          artifact-ids: 16748941553
+          path: frozen-arrangia
+          merge-multiple: true
+      - name: Verify hashes, versions, architectures and ad-hoc signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ReleaseCenter/arrangia/import_validated.py --platform macos --input frozen-arrangia --output approved
+      - name: Validate the unsigned installer without Apple secrets
+        run: bash ReleaseCenter/arrangia/macos/package_sign_notarize.sh --mode unsigned
+      - name: Install on the disposable Mac runner and compare the payload
+        shell: bash
+        run: |
+          bash ReleaseCenter/arrangia/macos/validate_unsigned_install.sh \
+            --installer-path "$PWD/release-output/LIBERTY-arrangia-macOS-Universal-v0.3.1-UNSIGNED.pkg" \
+            --approved-dir "$PWD/approved" \
+            --evidence-dir "$PWD/release-evidence/macOS"
+      - name: Sign, submit once to Apple, staple and verify
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: bash ReleaseCenter/arrangia/macos/package_sign_notarize.sh --mode sign
+      - name: Retain only the Apple-Accepted final installer
+        uses: actions/upload-artifact@v4
+        id: publishedMac
+        with:
+          name: LIBERTY-arrangia-macOS-Universal-v0.3.1-SIGNED-NOTARIZED
+          path: |
+            release-output/*SIGNED-NOTARIZED.pkg
+            release-output/*SIGNED-NOTARIZED.pkg.sha256
+            approved/source-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Download the actual delivery artifact
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.publishedMac.outputs.artifact-id }}
+          path: verified-macos
+          merge-multiple: true
+      - name: Verify the downloaded PKG and its Apple ticket
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="LIBERTY-arrangia-macOS-Universal-v${LIBERTY_VERSION}-SIGNED-NOTARIZED.pkg"
+          package="$(find verified-macos -type f -name "$name" -print -quit)"
+          test -n "$package"
+          cmp "release-output/$name" "$package"
+          (cd "$(dirname "$package")" && shasum -a 256 -c "$name.sha256")
+          /usr/sbin/pkgutil --check-signature "$package"
+          /usr/bin/xcrun stapler validate "$package"
+          /usr/sbin/spctl --assess --type install --verbose=2 "$package"
+      - name: Retain import, installation and notarization evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARRANGIA-macOS-release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            release-evidence/
+            approved/source-manifest.json
+          if-no-files-found: warn
+          retention-days: 90
+
+  windows:
+    name: Package the validated Windows binaries and test install/uninstall
+    needs: policy
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.windows == true) ||
+       (github.event_name == 'push' &&
+        contains(github.event.head_commit.message, '[release arrangia]') &&
+        contains(github.event.head_commit.message, '[windows installer]') &&
+        !contains(github.event.head_commit.message, '[release-center-maintenance]')))
+    runs-on: windows-2022
+    timeout-minutes: 30
+    concurrency:
+      group: liberty-arrangia-windows-0-3-1
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require exact green source runs and unexpired Windows artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/arrangia/import_validated.py --platform windows --qualify-only
+      - name: Download the exact validated Windows archive
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-Arrangia
+          run-id: 49280816732
+          artifact-ids: 16749151487
+          path: frozen-arrangia
+          merge-multiple: true
+      - name: Verify archive and PE identities without recompilation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/arrangia/import_validated.py --platform windows --input frozen-arrangia --output approved
+      - name: Build Inno Setup installer and verified Microsoft prerequisites
+        shell: pwsh
+        run: ./ReleaseCenter/arrangia/windows/build.ps1 -ApprovedDir approved -OutputDir release-output -EvidenceDir release-evidence/windows
+      - name: Test selected components, installed bytes and uninstallation
+        shell: pwsh
+        run: ./ReleaseCenter/arrangia/windows/test-installer.ps1 -ApprovedDir approved -OutputDir release-output -EvidenceDir release-evidence/windows
+      - name: Retain the verified Windows installer
+        uses: actions/upload-artifact@v4
+        id: publishedWindows
+        with:
+          name: LIBERTY-arrangia-Windows-x64-v0.3.1-EXE-UNSIGNED
+          path: |
+            release-output/*.exe
+            release-output/*.exe.sha256
+            approved/source-manifest.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Download the actual delivery artifact
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.publishedWindows.outputs.artifact-id }}
+          path: verified-windows
+          merge-multiple: true
+      - name: Verify the downloaded EXE matches the tested installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "LIBERTY-arrangia-Windows-x64-v$env:LIBERTY_VERSION-UNSIGNED.exe"
+          $files = @(Get-ChildItem verified-windows -Recurse -File -Filter $name)
+          if ($files.Count -ne 1) { throw 'Expected exactly one ARRANGIA installer.' }
+          $source = (Get-FileHash (Join-Path release-output $name) -Algorithm SHA256).Hash
+          $downloaded = (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash
+          if ($source -ne $downloaded) { throw 'Downloaded installer SHA256 mismatch.' }
+          "Verified downloaded ARRANGIA installer SHA256: $downloaded" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - name: Retain prerequisite, installation and uninstallation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARRANGIA-Windows-release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            release-evidence/
+            approved/source-manifest.json
+          if-no-files-found: warn
+          retention-days: 90

@@ -1,0 +1,153 @@
+name: ARRANGIA — verify existing Windows 0.4.0 delivery
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/arrangia-verify-windows-delivery.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    name: Verify the exact existing EXE without rebuilding or installing
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       contains(github.event.head_commit.message, '[verify arrangia delivery]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require the exact source run, successful tests and immutable artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os, urllib.request
+          from pathlib import Path
+          repository = 'BSM1973/Liberty-ECHO-86'
+          run_id, job_id = 49338022499, 151825228343
+          commit = '1215a02e376d0301689acef963c5c553bb677887'
+          def require(condition, message):
+              if not condition: raise RuntimeError(message)
+          def get(path):
+              request = urllib.request.Request('https://api.github.com/repos/' + repository + '/actions/' + path,
+                  headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'],
+                           'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  require(response.status == 200, 'GitHub qualification failed')
+                  return json.load(response)
+          run = get(f'runs/{run_id}')
+          require(run['id'] == run_id and run['head_sha'] == commit and run['head_branch'] == 'main'
+                  and run['repository']['full_name'] == repository and run['status'] == 'completed'
+                  and run['path'] == '.github/workflows/arrangia-installers.yml', 'Source run differs from the qualified installer run')
+          job = get(f'jobs/{job_id}')
+          require(job['id'] == job_id and job['run_id'] == run_id and job['status'] == 'completed'
+                  and job['name'] == 'Package the validated Windows binaries and test install/uninstall', 'Wrong source Windows job')
+          steps = {step['number']: step for step in job['steps']}
+          expected = {6: 'Build Inno Setup installer and verified Microsoft prerequisites',
+                      7: 'Test selected components, installed bytes and uninstallation',
+                      8: 'Retain the verified Windows installer'}
+          for number, name in expected.items():
+              step = steps[number]
+              require(step['name'] == name and step['status'] == 'completed' and step['conclusion'] == 'success',
+                      f'Original qualification step {number} did not succeed')
+          # The original job failed only when re-downloading its already uploaded
+          # EXE. Its overall failure must not discard the successful installation tests.
+          require(steps[9]['name'] == 'Download the actual delivery artifact'
+                  and [s['number'] for s in job['steps'] if s.get('conclusion') == 'failure'] == [9],
+                  'The source failed somewhere other than the known download step')
+          artifacts = []
+          for identifier, name in [(16781773446, 'LIBERTY-arrangia-Windows-x64-v0.4.0-EXE-UNSIGNED'),
+                                   (16781328551, 'ARRANGIA-Windows-release-evidence-49338022499-1')]:
+              artifact = get(f'artifacts/{identifier}')
+              origin = artifact['workflow_run']
+              require(artifact['id'] == identifier and artifact['name'] == name and artifact['expired'] is False
+                      and origin['id'] == run_id and origin['head_sha'] == commit and origin['head_branch'] == 'main'
+                      and dt.datetime.fromisoformat(artifact['expires_at'].replace('Z', '+00:00')) > dt.datetime.now(dt.timezone.utc),
+                      'The exact delivery/evidence artifact is unavailable or has different provenance')
+              artifacts.append({'id': identifier, 'name': name, 'expires_at': artifact['expires_at']})
+          Path('verification').mkdir()
+          Path('verification/source-api.json').write_text(json.dumps({
+              'status': 'passed', 'repository': repository, 'run_id': run_id, 'source_commit': commit,
+              'source_job_id': job_id, 'source_run_conclusion': run.get('conclusion'),
+              'successful_qualification_steps': list(expected), 'original_failed_step': 9, 'artifacts': artifacts}, indent=2) + '\n')
+          PY
+      - name: Download the existing installer through the public REST API
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-ECHO-86
+          run-id: 49338022499
+          artifact-ids: 16781773446
+          path: delivery
+          merge-multiple: true
+      - name: Download the original successful installation evidence through REST
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-ECHO-86
+          run-id: 49338022499
+          artifact-ids: 16781328551
+          path: original-evidence
+          merge-multiple: true
+      - name: Match the downloaded EXE to its exact successful test evidence
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          def require(condition, message):
+              if not condition: raise RuntimeError(message)
+          def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
+          def read(path): return json.loads(path.read_text(encoding='utf-8-sig'))
+          name = 'LIBERTY-arrangia-Windows-x64-v0.4.0-UNSIGNED.exe'
+          expected = 'c25ff1a9881f8b5d88d92df306c4ed9cc8af979ccac3b42443e19a50cb1c4324'
+          source = '68087a1830ad2137bfcfd4a703189f152eebe981'
+          manifest_hash = '1abca44639a195973c3a53f7b95f60f144c369820a254d7e3724aa1cd4d8aee8'
+          root = Path('delivery')
+          files = {path.relative_to(root).as_posix() for path in root.rglob('*') if path.is_file()}
+          require(files == {'release-output/' + name, 'release-output/' + name + '.sha256', 'approved/source-manifest.json'},
+                  'Unexpected files in the original delivery artifact')
+          installer = root / 'release-output' / name
+          require(installer.stat().st_size == 26622216 and digest(installer) == expected, 'Existing EXE SHA256/size mismatch')
+          sidecar = Path(str(installer) + '.sha256').read_text(encoding='utf-8-sig').strip().split()
+          require(sidecar == [expected, name], 'Installer sidecar differs from the tested hash')
+          proof = Path('original-evidence/release-evidence/windows')
+          for path, checksum in [(proof / 'package-build.json', '505e4bf3c451f45decf09df95673355218a82055c680286be2f0ec28e84da31c'),
+                                 (proof / 'installer-tests.json', 'e496ed1a2cbf1688d8b5e9a0d8335cab1404f1c57257ad31b4904aacc6d6397a'),
+                                 (proof / 'source-manifest.json', manifest_hash),
+                                 (Path('original-evidence/approved/source-manifest.json'), manifest_hash),
+                                 (root / 'approved/source-manifest.json', manifest_hash)]:
+              require(digest(path) == checksum, 'Original qualification evidence changed: ' + str(path))
+          build, tests = read(proof / 'package-build.json'), read(proof / 'installer-tests.json')
+          for report in (build, tests):
+              require(report['status'] == 'passed' and report['product'] == 'ARRANGIA'
+                      and report['version'] == '0.4.0' and report['source_sha'] == source, 'Wrong qualification report')
+          require(build['installer']['sha256'] == expected and tests['installer_sha256'] == expected
+                  and tests['source_manifest_sha256'] == manifest_hash, 'Tested installer does not match the delivered EXE')
+          scenarios = tests['scenarios']
+          require(len(scenarios) == 3 and {item['name'] for item in scenarios} ==
+                  {'complete-french', 'vst3-only-english', 'standalone-only-french'}, 'Missing installation scenario')
+          require(all(item['status'] == 'passed' and item['install_exit_code'] == 0 and item['uninstall_exit_code'] == 0
+                      and item['prerequisites_retained'] is True and item['unrelated_files_and_user_state_preserved'] is True
+                      for item in scenarios), 'A prior installation/uninstallation scenario did not pass')
+          result = {'status': 'passed', 'artifact_id': 16781773446, 'source_run_id': 49338022499,
+                    'installer': name, 'sha256': expected, 'size': installer.stat().st_size,
+                    'verified_original_scenarios': [item['name'] for item in scenarios],
+                    'recompiled': False, 'repackaged': False, 'installer_executed': False, 'apple_submission': False}
+          Path('verification/delivery-result.json').write_text(json.dumps(result, indent=2) + '\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('Verified the existing ARRANGIA Windows EXE and all three original installation scenarios.\n\n'
+                            'SHA256: `' + expected + '`\n\nNo rebuild, packaging, installation or Apple submission.\n')
+          PY
+      - name: Retain the delivery verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARRANGIA-Windows-delivery-verification-${{ github.run_id }}-${{ github.run_attempt }}
+          path: verification/
+          if-no-files-found: warn
+          retention-days: 90

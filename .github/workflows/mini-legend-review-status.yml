@@ -1,0 +1,102 @@
+name: Mini Legend - read-only Apple review status
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mini-legend-review-status.yml'
+permissions: {}
+jobs:
+  read-review-status:
+    runs-on: ubuntu-latest
+    environment: ios-mini-legend
+    timeout-minutes: 8
+    steps:
+      - name: Read Apple review status without changes
+        env:
+          ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          ASC_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, subprocess, tempfile, time
+          import urllib.request, urllib.parse, urllib.error
+          
+          def b64(b):
+              return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+          def enc(obj):
+              return b64(json.dumps(obj,separators=(",",":")).encode())
+          now=int(time.time())
+          unsigned=enc({"alg":"ES256","kid":os.environ["ASC_KEY_ID"],"typ":"JWT"})+"."+enc({"iss":os.environ["ASC_ISSUER_ID"],"iat":now,"exp":now+600,"aud":"appstoreconnect-v1"})
+          with tempfile.TemporaryDirectory() as d:
+              p=os.path.join(d,"key.p8")
+              with os.fdopen(os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:
+                  f.write(os.environ.pop("ASC_KEY")+"\n")
+              der=subprocess.check_output(["openssl","dgst","-sha256","-sign",p],input=unsigned.encode())
+          assert der[0]==0x30 and der[1]==len(der)-2
+          i=2
+          parts=[]
+          for _ in range(2):
+              assert der[i]==2
+              n=der[i+1]
+              parts.append(int.from_bytes(der[i+2:i+2+n],"big").to_bytes(32,"big"))
+              i+=2+n
+          assert i==len(der)
+          token=unsigned+"."+b64(b"".join(parts))
+          base="https://api.appstoreconnect.apple.com"
+          def req(path,params=None,optional=False):
+              url=base+path if path.startswith("/") else path
+              if not url.startswith(base+"/v1/"):
+                  raise RuntimeError("Unexpected API URL")
+              if params:
+                  url+="?"+urllib.parse.urlencode(params)
+              q=urllib.request.Request(url,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json","Accept":"application/json"},method="GET")
+              try:
+                  with urllib.request.urlopen(q,timeout=30) as resp:
+                      print(q.method,path.split("?")[0],"HTTP",resp.status,flush=True)
+                      data=resp.read()
+                      return json.loads(data) if data else {}
+              except urllib.error.HTTPError as e:
+                  print(q.method,path.split("?")[0],"HTTP",e.code,flush=True)
+                  try:
+                      for err in json.loads(e.read()).get("errors",[]):
+                          print("Apple:",err.get("code"),err.get("title"),err.get("detail"),flush=True)
+                  except (ValueError,TypeError):
+                      pass
+                  if optional: return None
+                  raise SystemExit(1)
+          def all_data(path,params=None):
+              result=[]
+              while path:
+                  page=req(path,params)
+                  result+=page["data"]
+                  path=page.get("links",{}).get("next")
+                  params=None
+              return result
+          def one(items,desc):
+              if len(items)!=1:
+                  raise SystemExit("Expected exactly one "+desc+", got "+str(len(items)))
+              return items[0]
+          
+          apps=all_data("/v1/apps",{"filter[bundleId]":"com.libertymusicsoftware.minilegend","limit":10})
+          app=one([a for a in apps if a["attributes"]["bundleId"]=="com.libertymusicsoftware.minilegend"],"Mini Legend app")
+          aid=app["id"]
+          assert aid=="6846105728", "Unexpected app ID"
+          versions=all_data("/v1/apps/"+aid+"/appStoreVersions",{"limit":50})
+          v=one([x for x in versions if x["attributes"].get("versionString")=="1.0" and x["attributes"].get("platform")=="IOS"],"iOS 1.0")
+          vid=v["id"]
+          print("APP VERSION:",{k:v["attributes"].get(k) for k in ("versionString","appStoreState","appVersionState","releaseType")},flush=True)
+          b=req("/v1/appStoreVersions/"+vid+"/build",optional=True)
+          if b and b.get("data"):
+              print("SELECTED BUILD:",{k:b["data"]["attributes"].get(k) for k in ("version","processingState","buildAudienceType")},flush=True)
+          s=req("/v1/apps/"+aid+"/reviewSubmissions",{"limit":20},optional=True)
+          if s:
+              for sub in s.get("data",[]):
+                  print("REVIEW SUBMISSION:",sub["id"],{k:sub["attributes"].get(k) for k in ("platform","state","submittedDate")},flush=True)
+                  items=req("/v1/reviewSubmissions/"+sub["id"]+"/items",{"limit":50},optional=True)
+                  if items:
+                      for item in items.get("data",[]):
+                          print("REVIEW ITEM:",{k:item["attributes"].get(k) for k in ("state",)}, "relationships",list(item.get("relationships",{})),flush=True)
+          print("READ ONLY CHECK COMPLETE; no submission or build changes.",flush=True)
+          PY

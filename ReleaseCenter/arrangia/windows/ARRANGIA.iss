@@ -1,4 +1,7 @@
 ﻿; Package the qualified bytes only. build.ps1 validates every approved SHA256 first.
+#if VER < EncodeVer(6,3,0) || VER >= EncodeVer(7,0,0)
+  #error Inno Setup 6.3 or later in the 6.x series is required.
+#endif
 #define ApprovedDir GetEnv("ARRANGIA_APPROVED_DIR")
 #define OutputDirectory GetEnv("ARRANGIA_OUTPUT_DIR")
 #define PrerequisiteDir GetEnv("ARRANGIA_PREREQUISITE_DIR")

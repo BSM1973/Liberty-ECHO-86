@@ -132,8 +132,12 @@ try {
     $iscc = $compilerPaths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
     if (!$iscc) { throw 'Inno Setup 6 is missing. Use the Windows 2022 release runner; do not rebuild the qualified plug-in.' }
     $compilerVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo($iscc)
-    if ($compilerVersion.FileMajorPart -ne 6 -or $compilerVersion.FileMinorPart -lt 3) { throw 'Inno Setup 6.3 or later in the 6.x series is required.' }
-    $report['installer_compiler'] = [ordered]@{ path = $iscc; version = $compilerVersion.FileVersion }
+    # ISCC's launcher PE resource is diagnostic only; ARRANGIA.iss checks the actual engine's VER.
+    $report['installer_compiler'] = [ordered]@{
+        path = $iscc; launcher_file_version = $compilerVersion.FileVersion
+        launcher_product_version = $compilerVersion.ProductVersion
+        engine_version_guard = '6.3 <= VER < 7 (Inno Setup preprocessor)'
+    }
     $report['app_id'] = '{6A2B0CB4-5420-492B-95EC-8194A41B2E32}'
     $env:ARRANGIA_APPROVED_DIR = $ApprovedDir
     $env:ARRANGIA_OUTPUT_DIR = $OutputDir

@@ -81,6 +81,14 @@ class NotaryHistoryTests(unittest.TestCase):
     candidate = "LIBERTY-arrangia-macOS-Universal-v0.3.1-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
     submission_id = "cb23186c-f3a1-4f71-bc04-8795f39fca45"
 
+    def test_team_id_trims_only_outer_whitespace_and_requires_exact_format(self):
+        self.assertEqual(support.normalize_apple_team_id(" \t\r\nAB12CD34EF\r\n "), "AB12CD34EF")
+        self.assertEqual(support.normalize_apple_team_id("AB12CD34EF"), "AB12CD34EF")
+        for invalid in ("AB12 CD34EF", "AB12\nCD34EF", "ab12cd34ef", "AB12CD34E", "AB12CD34EFG", "AB12CD34E!"):
+            with self.subTest(value=invalid), self.assertRaises(ValueError) as error:
+                support.normalize_apple_team_id(invalid)
+            self.assertNotIn(invalid, str(error.exception))
+
     def history(self, status):
         return {"history": [{"id": self.submission_id, "name": self.candidate, "status": status}]}
 

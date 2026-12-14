@@ -50,6 +50,24 @@ for key in "${secret_names[@]}"; do
   fi
 done
 if [[ "$mode" == sign ]]; then
+  # Secret editors may retain an outer newline. Normalize only this identifier;
+  # passwords and certificate data are used exactly as supplied.
+  normalized_team_id="$(/usr/bin/python3 - "$script_dir" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from package_support import normalize_apple_team_id
+try:
+    print(normalize_apple_team_id(os.environ['APPLE_NOTARY_TEAM_ID']))
+except ValueError as error:
+    print(str(error), file=sys.stderr)
+    sys.exit(1)
+PY
+)" || fail "Apple team identifier format is invalid. No signing was attempted."
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    printf '::add-mask::%s\n' "$normalized_team_id"
+  fi
+  export APPLE_NOTARY_TEAM_ID="$normalized_team_id"
+  unset normalized_team_id
   [[ ! -e "$evidence_dir/notary-submission-attempt.json" ]] ||
     fail "A submission was already attempted here. Inspect its ID/status; never resubmit automatically."
   [[ ! -e "$output_dir/$stem-SIGNED-NOTARIZED.pkg" ]] || fail "The qualified output already exists."
@@ -94,8 +112,12 @@ if [[ "$mode" == sign ]]; then
   rm -f "$work_dir/application.p12" "$work_dir/installer.p12"
   app_identity="$(/usr/bin/security find-identity -v -p codesigning "$keychain" | /usr/bin/awk -F '"' '/Developer ID Application/{print $2; exit}')"
   installer_identity="$(/usr/bin/security find-identity -v "$keychain" | /usr/bin/awk -F '"' '/Developer ID Installer/{print $2; exit}')"
-  [[ "$app_identity" == *"($APPLE_NOTARY_TEAM_ID)" && "$installer_identity" == *"($APPLE_NOTARY_TEAM_ID)" ]] ||
-    fail "Developer ID Application and Installer identities must belong to the configured Apple team."
+  [[ -n "$app_identity" ]] || fail "Developer ID Application identity is unavailable in the temporary keychain."
+  [[ -n "$installer_identity" ]] || fail "Developer ID Installer identity is unavailable in the temporary keychain."
+  [[ "$app_identity" == *"($APPLE_NOTARY_TEAM_ID)" ]] ||
+    fail "Developer ID Application identity belongs to a different Apple team."
+  [[ "$installer_identity" == *"($APPLE_NOTARY_TEAM_ID)" ]] ||
+    fail "Developer ID Installer identity belongs to a different Apple team."
 fi
 
 for spec in 'au:component:Library/Audio/Plug-Ins/Components' 'vst3:vst3:Library/Audio/Plug-Ins/VST3' 'standalone:app:Applications'; do

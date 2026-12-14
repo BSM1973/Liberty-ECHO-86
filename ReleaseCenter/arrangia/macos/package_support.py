@@ -5,6 +5,7 @@ import hashlib
 import json
 import plistlib
 from pathlib import Path
+import re
 import subprocess
 import uuid
 import xml.etree.ElementTree as ET
@@ -22,6 +23,13 @@ DOCS = ("INSTALLATION.md", "JUCE-LICENSE.md", "Inter-FONT-LICENSE.txt", "source-
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def normalize_apple_team_id(value):
+    team_id = value.strip()
+    require(re.fullmatch(r"[A-Z0-9]{10}", team_id) is not None,
+            "APPLE_NOTARY_TEAM_ID must contain exactly 10 uppercase letters or digits after trimming outer whitespace")
+    return team_id
 
 
 def digest(path):

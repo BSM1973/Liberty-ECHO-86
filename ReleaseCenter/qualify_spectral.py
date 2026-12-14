@@ -1,5 +1,6 @@
 """Qualify independently pinned Spectral platforms without rebuilding either."""
 import json
+import re
 import subprocess
 
 
@@ -9,7 +10,14 @@ def require(condition, message):
 
 
 def request(endpoint, raw=False):
-    content = subprocess.check_output(["gh", "api", endpoint], text=True)
+    command = ["gh", "api", endpoint]
+    if raw:
+        # GitHub job logs contain ANSI color codes. Capture them without sending
+        # them to a terminal, then discard the escapes before matching evidence.
+        command.append("--allow-escape-sequences")
+    content = subprocess.check_output(command, text=True)
+    if raw:
+        content = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", content)
     return content if raw else json.loads(content)
 
 

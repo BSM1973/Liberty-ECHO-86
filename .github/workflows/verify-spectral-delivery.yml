@@ -1,0 +1,42 @@
+name: Verify existing Spectral 0.1.2 macOS delivery
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-spectral-delivery.yml'
+      - 'ReleaseCenter/macos/verify_spectral_delivery.py'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: verify-spectral-0-1-2-existing-delivery
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify spectral-studio]')
+    name: Verify the existing accepted package without changing it
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check original evidence and validate the downloaded package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ReleaseCenter/macos/verify_spectral_delivery.py
+      - name: Publish the validation report only
+        uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-spectral-studio-v0.1.2-macOS-DELIVERY-VERIFICATION
+          path: verification-output/SPECTRAL-0.1.2-macOS-DELIVERY-VERIFICATION.json
+          if-no-files-found: error
+          retention-days: 60

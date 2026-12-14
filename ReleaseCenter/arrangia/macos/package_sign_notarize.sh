@@ -79,6 +79,18 @@ cleanup() {
   local result=$?
   trap - EXIT INT TERM
   set +e
+  if [[ -f "$work_dir/original-keychains.json" ]]; then
+    /usr/bin/python3 - "$work_dir/original-keychains.json" <<'PY'
+import json, subprocess, sys
+with open(sys.argv[1]) as stream:
+    original = json.load(stream)
+subprocess.run(['/usr/bin/security', 'list-keychains', '-d', 'user', '-s', *original], check=True)
+PY
+    if [[ $? -ne 0 ]]; then
+      echo "::error::Could not restore the original user keychain search list." >&2
+      [[ "$result" -ne 0 ]] || result=1
+    fi
+  fi
   if [[ -n "$keychain" ]]; then
     /usr/bin/security delete-keychain "$keychain" >/dev/null 2>&1
   fi
@@ -97,13 +109,26 @@ cp "$script_dir/ReadMe.txt" "$work_dir/resources/ReadMe.txt"
 sed "s/@VERSION@/$version/g" "$script_dir/Distribution.xml.in" > "$work_dir/Distribution.xml"
 cp "$work_dir/Distribution.xml" "$evidence_dir/Distribution.xml"
 
-# Explicit keychain arguments avoid changing the runner's search list/default.
+# codesign also needs the imported private key in its user search context.
+# Preserve the original list before keychain creation, then restore it on exit.
+# The runner's default keychain is not changed; --keychain remains explicit.
 if [[ "$mode" == sign ]]; then
+  /usr/bin/python3 - "$work_dir/original-keychains.json" <<'PY'
+import json, pathlib, shlex, subprocess, sys
+original = shlex.split(subprocess.check_output(['/usr/bin/security', 'list-keychains', '-d', 'user'], text=True))
+pathlib.Path(sys.argv[1]).write_text(json.dumps(original))
+PY
   keychain="$work_dir/arrangia-signing.keychain-db"
   keychain_password="$(/usr/bin/uuidgen)"
   /usr/bin/security create-keychain -p "$keychain_password" "$keychain"
   /usr/bin/security set-keychain-settings -lut 3600 "$keychain"
   /usr/bin/security unlock-keychain -p "$keychain_password" "$keychain"
+  /usr/bin/python3 - "$work_dir/original-keychains.json" "$keychain" <<'PY'
+import json, subprocess, sys
+with open(sys.argv[1]) as stream:
+    original = json.load(stream)
+subprocess.run(['/usr/bin/security', 'list-keychains', '-d', 'user', '-s', sys.argv[2], *original], check=True)
+PY
   printf %s "$APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64" | /usr/bin/base64 -D > "$work_dir/application.p12"
   printf %s "$APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64" | /usr/bin/base64 -D > "$work_dir/installer.p12"
   /usr/bin/security import "$work_dir/application.p12" -k "$keychain" -P "$APPLE_P12_PASSWORD" -T /usr/bin/codesign >/dev/null
@@ -118,6 +143,7 @@ if [[ "$mode" == sign ]]; then
     fail "Developer ID Application identity belongs to a different Apple team."
   [[ "$installer_identity" == *"($APPLE_NOTARY_TEAM_ID)" ]] ||
     fail "Developer ID Installer identity belongs to a different Apple team."
+  echo "Developer ID Application and Installer identities verified for the configured team."
 fi
 
 for spec in 'au:component:Library/Audio/Plug-Ins/Components' 'vst3:vst3:Library/Audio/Plug-Ins/VST3' 'standalone:app:Applications'; do

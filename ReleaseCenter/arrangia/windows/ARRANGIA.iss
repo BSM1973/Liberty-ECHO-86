@@ -122,7 +122,7 @@ begin
     (ComparePackedVersion(ParsedVersion, ParsedMinimum) >= 0);
 end;
 
-function VcRuntimeInView(RootKey: HKEY): Boolean;
+function VcRuntimeInView(RootKey: Integer): Boolean;
 var
   Installed: Cardinal;
   Version: String;
@@ -138,7 +138,7 @@ begin
   Result := VcRuntimeInView(HKLM64) or VcRuntimeInView(HKLM32);
 end;
 
-function WebViewInView(RootKey: HKEY): Boolean;
+function WebViewInView(RootKey: Integer): Boolean;
 var
   Version: String;
 begin

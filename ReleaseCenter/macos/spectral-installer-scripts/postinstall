@@ -1,0 +1,11 @@
+#!/bin/bash
+# Remove only helpers previously delivered by the 0.1.1 system installer.
+# User projects and separately installed Python environments are not touched.
+set -euo pipefail
+target_volume="${3:-/}"
+if [[ "$target_volume" != /* ]]; then
+  echo "Invalid installer target volume" >&2
+  exit 1
+fi
+scripts="${target_volume%/}/Library/Application Support/Liberty Music Software/Liberty Spectral Studio/scripts"
+/bin/rm -f -- "$scripts/install-stem-engine.py" "$scripts/stem_engine.py"

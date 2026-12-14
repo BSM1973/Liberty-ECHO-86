@@ -69,14 +69,27 @@ spectral = catalog["spectral-studio"]
 assert spectral["repository"] == "BSM1973/Liberty-Spectral-Studio"
 assert spectral["product_name"] == "Liberty Spectral Studio"
 assert spectral["standalone"] is True
-assert spectral["version"] == "0.1.1"
+assert spectral["version"] in {"0.1.1", "0.1.2"}
 assert re.fullmatch(r"[a-f0-9]{40}", spectral["source_ref"])
 assert len(spectral["qualification_runs"]) == 1 and spectral["qualification_runs"][0] > 0
 assert spectral["macos_distribution_artifact"] > 0 and spectral["windows_distribution_artifact"] > 0
 assert re.fullmatch(r"sha256:[a-f0-9]{64}", spectral["macos_distribution_digest"])
 assert re.fullmatch(r"sha256:[a-f0-9]{64}", spectral["windows_distribution_digest"])
-assert spectral["windows_source_run"] == 49286734667
-assert spectral["windows_qualification"]["successful_jobs"]["Windows x64 VST3 Standalone"] == 151643979727
+if spectral["version"] == "0.1.1":
+    assert spectral["windows_source_run"] == 49286734667
+    assert spectral["windows_qualification"]["successful_jobs"]["Windows x64 VST3 Standalone"] == 151643979727
+else:
+    if spectral.get("qualification_mode") == "reviewed-windows-only-fix":
+        assert spectral["source_ref"] == "f3c465740e721f4dd6d86f2bf1a87d1656edd473"
+        assert spectral["windows_source_ref"] == "1209c68c06e542a59c25e20f8d76551f1b9e22d0"
+        assert spectral["qualification_runs"] == [49320016646]
+        assert spectral["windows_source_run"] == 49322869102
+        assert spectral["macos_qualification"]["run_conclusion"] == "failure"
+        assert spectral["windows_qualification"]["run_conclusion"] == "success"
+    else:
+        assert spectral["source_ref"] == spectral["windows_source_ref"]
+        assert spectral["qualification_runs"] == [spectral["windows_source_run"]]
+        assert spectral["windows_qualification"] == {"run_conclusion": "success"}
 assert "[release spectral-studio]" in wf
 assert "python3 ReleaseCenter/import_spectral.py macos" in wf
 assert "python ReleaseCenter/import_spectral.py windows" in wf
@@ -85,4 +98,6 @@ assert "cmake -" not in wf.split("  windows-package:",1)[1].lower()
 assert "cancel-in-progress: false" in wf
 assert "run-id: ${{ needs.select.outputs.windows_source_run }}" in wf
 assert "LIBERTY_STANDALONE" in mac and "app.zip:app:Applications" in mac
+assert "spectral-installer-scripts" in mac
+assert (root/"macos/spectral-installer-scripts/postinstall").stat().st_mode & 0o111
 print("PASS: Release Center catalog, isolation, notarization and fail-closed no-recompile gates")

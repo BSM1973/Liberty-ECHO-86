@@ -77,6 +77,33 @@ def file_inventory(root):
     return result
 
 
+def copy_extras(root, extras, version):
+    # 0.1.2 removes the optional Demucs integration. Reject an outdated source
+    # payload instead of silently publishing its retired installation helpers.
+    if version != "0.1.1":
+        retired = {"install-stem-engine.py", "stem_engine.py"}
+        require(not any(path.name in retired for path in root.rglob("*")),
+                "Retired Demucs helper is present in the qualified distribution")
+    extras.mkdir()
+    for name in ("README.md", "BUILD.json"):
+        shutil.copy2(root / name, extras / name)
+    shutil.copytree(root / "docs", extras / "docs")
+    if version == "0.1.1":
+        shutil.copytree(root / "scripts", extras / "scripts")
+
+
+def source_qualification(item, platform):
+    if item.get("qualification_mode") == "reviewed-windows-only-fix":
+        return item[f"{platform}_qualification"]
+    if item["version"] == "0.1.1":
+        return (item["windows_qualification"] if platform == "windows" else
+                {"run_conclusion": "success", "required_jobs": ["Audio regression tests",
+                 "Interface and real audio workflow", "macOS universal AU VST3 Standalone"]})
+    return {"run_conclusion": "success", "required_jobs": [
+        "Audio regression tests", "Interface and real audio workflow",
+        "macOS universal AU VST3 Standalone", "Windows x64 VST3 Standalone"]}
+
+
 def verify_mac_bundle(bundle, version, kind):
     require(bundle.is_dir(), f"Missing {kind} bundle")
     with (bundle / "Contents/Info.plist").open("rb") as stream:
@@ -152,22 +179,22 @@ def main():
         shutil.copytree(root / f"{name}.vst3", target / "VST3" / f"{name}.vst3")
         shutil.copy2(standalone, target / "Standalone" / standalone.name)
     extras = incoming / "extras"
-    extras.mkdir()
-    for name in ("README.md", "BUILD.json"):
-        shutil.copy2(root / name, extras / name)
-    for name in ("docs", "scripts"):
-        shutil.copytree(root / name, extras / name)
+    copy_extras(root, extras, item["version"])
     provenance = {
         "schema": 1, "source": approved,
         "qualification_url": f"https://github.com/{item['repository']}/actions/runs/{approved['build_run']}",
-        "qualification": (item["windows_qualification"] if args.platform == "windows" else
-                          {"run_conclusion": "success", "required_jobs": ["Audio regression tests",
-                           "Interface and real audio workflow", "macOS universal AU VST3 Standalone"]}),
+        "qualification": source_qualification(item, args.platform),
         "artifact_id": item[f"{args.platform}_distribution_artifact"],
         "source_archive": {"name": archive.name, "sha256": digest},
         "files_before_signing": inventory,
         "recompiled": False,
     }
+    if item.get("qualification_mode") == "reviewed-windows-only-fix":
+        provenance["source_difference_review"] = {
+            "base_sha": item["source_ref"], "corrected_sha": item["windows_source_ref"],
+            "files": ["CMakeLists.txt", ".github/workflows/build.yml"],
+            "scope": "Windows-only DPI compile definition and Windows-only CI selection; native/DSP/UI source unchanged",
+        }
     (incoming / "SOURCE-PROVENANCE.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
     print(f"PASS: exact {platform} {item['version']} from {approved['source_sha']}, SHA256 {digest}; no recompilation")
 

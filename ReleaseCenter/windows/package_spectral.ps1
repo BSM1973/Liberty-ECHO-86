@@ -3,7 +3,9 @@ param()
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-if ($env:LIBERTY_SLUG -ne 'spectral-studio' -or $env:LIBERTY_VERSION -ne '0.1.1') {
+$catalog = Get-Content -Raw (Join-Path $PSScriptRoot '../catalog.json') | ConvertFrom-Json -AsHashtable
+$approved = $catalog['spectral-studio']
+if ($env:LIBERTY_SLUG -ne 'spectral-studio' -or $env:LIBERTY_VERSION -ne $approved.version) {
   throw 'This adapter accepts only the registered Spectral Studio release'
 }
 $env:LIBERTY_BINARY_ROOT = [IO.Path]::GetFullPath('incoming/binaries')
@@ -17,7 +19,8 @@ $binaries = @(
 )
 foreach ($binary in $binaries) {
   $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($binary).ProductVersion
-  if ($version -notmatch '^0\.1\.1(?:\.0)?$') { throw "Wrong native Windows version: $version" }
+  $expectedVersion = '^{0}(?:\.0)?$' -f [regex]::Escape($approved.version)
+  if ($version -notmatch $expectedVersion) { throw "Wrong native Windows version: $version" }
 }
 
 # Only Microsoft-signed redistributables are embedded, not executed at packaging time.

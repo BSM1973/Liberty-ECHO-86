@@ -30,6 +30,9 @@ if slug not in {"magneto-legends", "spectral-studio"} or not all(item.get(k) for
     raise SystemExit("NO RECOMPILATION: register a qualified binary and import adapter before notarization")
 if slug == "spectral-studio" and not item.get("windows_distribution_artifact"):
     raise SystemExit("NO RECOMPILATION: the qualified Windows binary artifact is required")
+if slug == "spectral-studio":
+    from qualify_spectral import validate_source_pins
+    validate_source_pins(item)
 source_ref = item["source_ref"]
 if source_ref != "main" and not re.fullmatch(r"[a-f0-9]{40}", source_ref):
     raise SystemExit("Invalid pinned source SHA")

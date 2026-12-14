@@ -52,6 +52,7 @@ jobs:
           python3 ReleaseCenter/tests/test_spectral_import.py
           bash -n ReleaseCenter/macos/import_magneto.sh
           bash -n ReleaseCenter/macos/sign_notarize.sh
+          bash -n ReleaseCenter/macos/spectral-installer-scripts/postinstall
   select:
     needs: policy
     # Maintenance must not rebuild ORGANIX or submit a second notarization.

@@ -107,11 +107,15 @@ for component in components:
 with open(sys.argv[1], 'wb') as stream:
     plistlib.dump(components, stream)
 PY
-/usr/bin/pkgbuild --root "$root" \
+pkg_args=(--root "$root" \
   --component-plist "$components" --ownership recommended \
   --identifier "com.libertymusicsoftware.${LIBERTY_SLUG}.installer" \
   --version "$LIBERTY_VERSION" --install-location / \
-  --sign "$installer_identity" "$package"
+  --sign "$installer_identity")
+if [[ "$LIBERTY_SLUG" == spectral-studio && "$LIBERTY_VERSION" != 0.1.1 ]]; then
+  pkg_args+=(--scripts "$GITHUB_WORKSPACE/ReleaseCenter/macos/spectral-installer-scripts")
+fi
+/usr/bin/pkgbuild "${pkg_args[@]}" "$package"
 /usr/sbin/pkgutil --check-signature "$package"
 payload="$(/usr/sbin/pkgutil --payload-files "$package")"
 grep -Fq "Library/Audio/Plug-Ins/Components/${LIBERTY_PRODUCT_NAME}.component" <<< "$payload" || exit 1

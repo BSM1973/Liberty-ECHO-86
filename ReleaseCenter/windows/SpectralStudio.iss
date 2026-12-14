@@ -52,6 +52,12 @@ Source: "{#ExtrasSource}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 Source: "{#RuntimeSource}\vc_redist.x64.exe"; Flags: dontcopy
 Source: "{#RuntimeSource}\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 
+#if ProductVersion != "0.1.1"
+[InstallDelete]
+Type: files; Name: "{app}\scripts\install-stem-engine.py"
+Type: files; Name: "{app}\scripts\stem_engine.py"
+#endif
+
 [Icons]
 Name: "{autoprograms}\Liberty Music Software\{#ProductName}"; Filename: "{app}\{#ProductName}.exe"
 Name: "{autoprograms}\Liberty Music Software\Uninstall {#ProductName}"; Filename: "{uninstallexe}"

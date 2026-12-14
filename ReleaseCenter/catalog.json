@@ -31,27 +31,36 @@
     "product_name": "Liberty Spectral Studio",
     "cmake_source": ".",
     "target": "LibertySpectralStudio",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "juce_checkout": false,
     "standalone": true,
-    "source_ref": "9cdbf66f29204c7fb54d290f3ae79b32d1d1b0d4",
-    "qualification_runs": [49288498805],
-    "macos_distribution_artifact": 16752596330,
-    "macos_distribution_digest": "sha256:95eb36c795efc381a18d2f040dadf7ef73d7476c2b6ca0626e7733375dd69681",
-    "windows_distribution_artifact": 16751885117,
-    "windows_source_ref": "2544dc230b9672074dd831c374ab4ac71c4edf36",
-    "windows_source_run": 49286734667,
-    "windows_distribution_digest": "sha256:0432f1fc8303716871d47c6403cd9b2ca81abcf8d7c3704578df5a76208e38df",
-    "windows_qualification": {
+    "qualification_mode": "reviewed-windows-only-fix",
+    "source_ref": "f3c465740e721f4dd6d86f2bf1a87d1656edd473",
+    "qualification_runs": [49320016646],
+    "macos_distribution_artifact": 16773606538,
+    "macos_distribution_digest": "sha256:78f5b9de71cd19ddb8a9e179f711f641f777e4f0975e00aa5a2be3d6eb98519b",
+    "windows_distribution_artifact": 16772548154,
+    "windows_source_ref": "1209c68c06e542a59c25e20f8d76551f1b9e22d0",
+    "windows_source_run": 49322869102,
+    "windows_distribution_digest": "sha256:789697acfdca7c2af32082ca7d0c03d62ecee888e9fcaf765925bbd3569ccbff",
+    "macos_qualification": {
       "run_conclusion": "failure",
       "successful_jobs": {
-        "Audio regression tests": 151643266119,
-        "Interface and real audio workflow": 151643405140,
-        "Windows x64 VST3 Standalone": 151643979727
+        "Audio regression tests": 151760365856,
+        "Interface and real audio workflow": 151760745363,
+        "macOS universal AU VST3 Standalone": 151764366792
       },
-      "unrelated_failure_job": 151643979679,
-      "unrelated_failure_step": "Package macOS bundles",
-      "failure_log_contains": "lipo: unknown architecture specification flag: dist/stage/Liberty-Spectral-Studio/Liberty Spectral Studio.component/Contents/MacOS/Liberty Spectral Studio in specifying -verify_arch operation"
+      "unrelated_failure_job": 151764378166,
+      "unrelated_failure_step": "Build plugins and standalone editor",
+      "failure_log_contains": "error C2039: 'ScopedThreadDPIAwarenessSetter': is not a member of 'juce'"
+    },
+    "windows_qualification": {
+      "run_conclusion": "success",
+      "successful_jobs": {
+        "Audio regression tests": 151770670722,
+        "Interface and real audio workflow": 151770838136,
+        "Windows x64 VST3 Standalone": 151771561782
+      }
     }
   },
   "magneto-legends": {

@@ -43,7 +43,16 @@ jobs:
           APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
           APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
           APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
-        run: bash ReleaseCenter/macos/sign_notarize.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          APPLE_NOTARY_APPLE_ID="${APPLE_NOTARY_APPLE_ID//[[:space:]]/}"
+          APPLE_NOTARY_APP_PASSWORD="${APPLE_NOTARY_APP_PASSWORD//[[:space:]]/}"
+          APPLE_NOTARY_TEAM_ID="${APPLE_NOTARY_TEAM_ID//[[:space:]]/}"
+          [[ "$APPLE_NOTARY_APPLE_ID" == *@* ]] || { echo "::error::Apple ID missing or invalid"; exit 1; }
+          [[ -n "$APPLE_NOTARY_APP_PASSWORD" ]] || { echo "::error::Apple app-specific password missing"; exit 1; }
+          [[ "$APPLE_NOTARY_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::Apple Team ID missing or invalid"; exit 1; }
+          bash ReleaseCenter/macos/sign_notarize.sh
       - name: Correct architecture label and validate final package
         shell: bash
         run: |

@@ -8,6 +8,10 @@ from pathlib import Path
 
 catalog = json.loads((Path(__file__).resolve().parent / "catalog.json").read_text(encoding="utf-8"))
 item = catalog[os.environ["LIBERTY_PLUGIN"]]
+if os.environ["LIBERTY_PLUGIN"] == "vocal-studio":
+    from qualify_vocal import qualify
+    qualify(item)
+    raise SystemExit(0)
 if os.environ["LIBERTY_PLUGIN"] == "spectral-studio":
     from qualify_spectral import qualify
     qualify(item)

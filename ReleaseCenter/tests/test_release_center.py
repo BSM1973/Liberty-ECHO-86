@@ -7,7 +7,7 @@ catalog=json.loads((root/"catalog.json").read_text(encoding="utf-8"))
 wf=(root.parent/".github/workflows/liberty-release-center.yml").read_text(encoding="utf-8")
 mac=(root/"macos/sign_notarize.sh").read_text(encoding="utf-8")
 windows=(root/"windows/Liberty.iss").read_text(encoding="utf-8")
-assert set(catalog)=={"echo-86","pedal-legends","organix","magneto-legends","spectral-studio"}
+assert set(catalog)=={"echo-86","pedal-legends","organix","magneto-legends","spectral-studio","vocal-studio"}
 for slug,info in catalog.items():
     assert info["repository"].startswith("BSM1973/")
     assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",info["version"])
@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as d:
         output = Path(d)/slug
         env = dict(os.environ, LIBERTY_PLUGIN=slug, LIBERTY_VERSION="", GITHUB_OUTPUT=str(output))
         result = subprocess.run([sys.executable, str(root/"resolve.py")], env=env, capture_output=True, text=True)
-        if slug in {"magneto-legends", "spectral-studio"}:
+        if slug in {"magneto-legends", "spectral-studio", "vocal-studio"}:
             assert result.returncode == 0, result.stderr
             assert f"source_ref={catalog[slug]['source_ref']}" in output.read_text()
             assert f"source_run={catalog[slug]['qualification_runs'][0]}" in output.read_text()
@@ -101,3 +101,15 @@ assert "LIBERTY_STANDALONE" in mac and "app.zip:app:Applications" in mac
 assert "spectral-installer-scripts" in mac
 assert (root/"macos/spectral-installer-scripts/postinstall").stat().st_mode & 0o111
 print("PASS: Release Center catalog, isolation, notarization and fail-closed no-recompile gates")
+
+vocal = catalog["vocal-studio"]
+assert vocal["repository"] == "BSM1973/Liberty-Vocal-Studio" and vocal["version"] == "1.0.2"
+assert vocal["source_ref"] == "6f2c153c649991127f0e0aa72c4bccfa545164af"
+assert vocal["qualification_runs"] == [49351495534]
+assert vocal["windows_source_run"] == 49492537229
+assert vocal["installer_qualification_run"] == 49492605921
+assert "python3 ReleaseCenter/import_vocal_studio.py" in wf
+assert "python ReleaseCenter/import_vocal_windows.py" in wf
+assert "needs.select.outputs.slug != 'vocal-studio'" in wf
+assert "[release vocal-studio]" in wf
+assert "cmake -" not in wf.split("  windows-vocal-package:",1)[1].lower()

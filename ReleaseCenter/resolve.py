@@ -26,10 +26,12 @@ if not re.fullmatch(r"[A-Za-z0-9_-]+", slug):
 for key in ("target", "product_name", "cmake_source"):
     if "\n" in item[key] or "\r" in item[key]:
         raise SystemExit(f"Invalid new line in {key}")
-if slug not in {"magneto-legends", "spectral-studio"} or not all(item.get(k) for k in ("source_ref","qualification_runs","macos_distribution_artifact")):
+if slug not in {"magneto-legends", "spectral-studio", "vocal-studio"} or not all(item.get(k) for k in ("source_ref","qualification_runs","macos_distribution_artifact")):
     raise SystemExit("NO RECOMPILATION: register a qualified binary and import adapter before notarization")
 if slug == "spectral-studio" and not item.get("windows_distribution_artifact"):
     raise SystemExit("NO RECOMPILATION: the qualified Windows binary artifact is required")
+if slug == "vocal-studio" and not all(item.get(k) for k in ("windows_distribution_artifact", "installer_qualification_run", "installer_source_ref")):
+    raise SystemExit("NO RECOMPILATION: qualified Vocal Studio installers are required")
 if slug == "spectral-studio":
     from qualify_spectral import validate_source_pins
     validate_source_pins(item)

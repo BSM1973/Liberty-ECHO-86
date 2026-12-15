@@ -14,6 +14,7 @@ on:
           - organix
           - magneto-legends
           - spectral-studio
+          - vocal-studio
       build_windows:
         description: "Construire aussi un nouvel installateur Windows (uniquement si nécessaire)"
         type: boolean
@@ -56,7 +57,7 @@ jobs:
   select:
     needs: policy
     # Maintenance must not rebuild ORGANIX or submit a second notarization.
-    if: github.event_name == 'workflow_dispatch' || ((contains(github.event.head_commit.message, '[release magneto-legends]') || contains(github.event.head_commit.message, '[release spectral-studio]')) && !contains(github.event.head_commit.message, '[release-center-maintenance]'))
+    if: github.event_name == 'workflow_dispatch' || ((contains(github.event.head_commit.message, '[release magneto-legends]') || contains(github.event.head_commit.message, '[release spectral-studio]') || contains(github.event.head_commit.message, '[release vocal-studio]')) && !contains(github.event.head_commit.message, '[release-center-maintenance]'))
     name: Choose an approved Liberty product
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -87,7 +88,7 @@ jobs:
       - name: Resolve approved Liberty plugin
         id: metadata
         env:
-          LIBERTY_PLUGIN: ${{ inputs.plugin || (contains(github.event.head_commit.message, '[release spectral-studio]') && 'spectral-studio') || 'magneto-legends' }}
+          LIBERTY_PLUGIN: ${{ inputs.plugin || (contains(github.event.head_commit.message, '[release vocal-studio]') && 'vocal-studio') || (contains(github.event.head_commit.message, '[release spectral-studio]') && 'spectral-studio') || 'magneto-legends' }}
           LIBERTY_VERSION: ${{ inputs.version || '' }}
         run: python3 ReleaseCenter/resolve.py
       - name: Require exact candidate CI approval before release
@@ -127,6 +128,9 @@ jobs:
       - name: Verify exact Spectral AU/VST3/application (no Apple secrets, no recompilation)
         if: needs.select.outputs.slug == 'spectral-studio'
         run: python3 ReleaseCenter/import_spectral.py macos
+      - name: Verify exact Vocal Studio AU/VST3 (no recompilation)
+        if: needs.select.outputs.slug == 'vocal-studio'
+        run: python3 ReleaseCenter/import_vocal_studio.py
       - name: Apple Developer ID signing and notarization
         env:
           LIBERTY_PRODUCT_NAME: ${{ needs.select.outputs.product_name }}
@@ -142,8 +146,15 @@ jobs:
         run: bash ReleaseCenter/macos/sign_notarize.sh
       - name: Check final package and record SHA256
         shell: bash
+        env:
+          LIBERTY_SLUG: ${{ needs.select.outputs.slug }}
+          LIBERTY_VERSION: ${{ needs.select.outputs.version }}
         run: |
           set -euo pipefail
+          if [[ "$LIBERTY_SLUG" == vocal-studio ]]; then
+            mv "release-output/LIBERTY-vocal-studio-macOS-Universal-v${LIBERTY_VERSION}-SIGNED-NOTARIZED.pkg" \
+               "release-output/LIBERTY-vocal-studio-macOS-ARM64-v${LIBERTY_VERSION}-SIGNED-NOTARIZED.pkg"
+          fi
           cd release-output
           for pkg in *.pkg; do test -s "$pkg"; shasum -a 256 "$pkg" > "$pkg.sha256"; done
       - name: Publish only Apple-Accepted signed installer
@@ -171,7 +182,9 @@ jobs:
           LIBERTY_SLUG: ${{ needs.select.outputs.slug }}
         run: |
           set -euo pipefail
-          name="LIBERTY-$LIBERTY_SLUG-macOS-Universal-v$LIBERTY_VERSION-SIGNED-NOTARIZED.pkg"
+          arch=Universal
+          if [[ "$LIBERTY_SLUG" == vocal-studio ]]; then arch=ARM64; fi
+          name="LIBERTY-$LIBERTY_SLUG-macOS-${arch}-v$LIBERTY_VERSION-SIGNED-NOTARIZED.pkg"
           cmp "release-output/$name" "verified-macos/$name"
           (cd verified-macos && shasum -a 256 -c "$name.sha256")
           /usr/sbin/pkgutil --check-signature "verified-macos/$name"
@@ -180,7 +193,7 @@ jobs:
 
   windows-build:
     # Never rebuild Windows solely for a macOS notarization request.
-    if: needs.select.outputs.slug != 'spectral-studio' && github.event_name == 'workflow_dispatch' && inputs.build_windows == true
+    if: needs.select.outputs.slug != 'spectral-studio' && needs.select.outputs.slug != 'vocal-studio' && github.event_name == 'workflow_dispatch' && inputs.build_windows == true
     name: Windows x64 VST3 installer (.exe, unsigned)
     needs: select
     runs-on: windows-2022
@@ -350,3 +363,47 @@ jobs:
           "Qualified native binaries preserved; installation and uninstallation passed." | Out-File -Append $env:GITHUB_STEP_SUMMARY
           "SHA256: $download" | Out-File -Append $env:GITHUB_STEP_SUMMARY
           "Windows installer has no Authenticode signature." | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+  windows-vocal-package:
+    if: needs.select.outputs.slug == 'vocal-studio'
+    name: Vocal Studio Windows installer from qualified delivery
+    needs: select
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ needs.select.outputs.repository }}
+          run-id: ${{ needs.select.outputs.windows_source_run }}
+          artifact-ids: ${{ needs.select.outputs.windows_distribution_artifact }}
+          path: approved-windows
+          merge-multiple: true
+      - name: Verify and preserve the exact Windows installer
+        shell: pwsh
+        run: python ReleaseCenter/import_vocal_windows.py
+      - uses: actions/upload-artifact@v4
+        id: publishedVocal
+        with:
+          name: LIBERTY-vocal-studio-Windows-x64-EXE-UNSIGNED
+          path: release-output/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 60
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.publishedVocal.outputs.artifact-id }}
+          path: verified-windows
+          merge-multiple: true
+      - name: Verify delivered installer hash
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = 'LIBERTY-vocal-studio-Windows-x64-v1.0.2-UNSIGNED.exe'
+          $a = (Get-FileHash -LiteralPath "release-output/$name" -Algorithm SHA256).Hash
+          $b = (Get-FileHash -LiteralPath "verified-windows/$name" -Algorithm SHA256).Hash
+          if ($a -ne $b) { throw 'Delivered installer hash mismatch' }
+          Write-Host "Verified Windows installer SHA256 $b"

@@ -36,7 +36,9 @@
     "standalone": true,
     "qualification_mode": "reviewed-windows-only-fix",
     "source_ref": "f3c465740e721f4dd6d86f2bf1a87d1656edd473",
-    "qualification_runs": [49320016646],
+    "qualification_runs": [
+      49320016646
+    ],
     "macos_distribution_artifact": 16773606538,
     "macos_distribution_digest": "sha256:78f5b9de71cd19ddb8a9e179f711f641f777e4f0975e00aa5a2be3d6eb98519b",
     "windows_distribution_artifact": 16772548154,
@@ -78,5 +80,26 @@
       48764932906
     ],
     "macos_distribution_artifact": 16513031329
+  },
+  "vocal-studio": {
+    "repository": "BSM1973/Liberty-Vocal-Studio",
+    "product_name": "LIBERTY VOCAL STUDIO",
+    "cmake_source": ".",
+    "target": "LibertyVocalStudio",
+    "version": "1.0.2",
+    "juce_checkout": false,
+    "standalone": false,
+    "source_ref": "6f2c153c649991127f0e0aa72c4bccfa545164af",
+    "qualification_runs": [
+      49351495534
+    ],
+    "macos_distribution_artifact": 16795279108,
+    "macos_distribution_digest": "sha256:f081a4de5208d04f566609e15036ce3477144b70a27dc84944d8ca931a4c33bb",
+    "windows_source_run": 49492537229,
+    "windows_distribution_artifact": 16855169137,
+    "windows_distribution_digest": "sha256:baff3cb3b60031a637d0d3aaa598fe8628da1f0dd7d8121028ceadcc80e66130",
+    "installer_qualification_run": 49492605921,
+    "installer_source_ref": "b84f5821bb193551b1f346b53fbd9b03602be026",
+    "windows_installer_sha256": "453e5d88a64912e227234946f8b34ae1e1ba83f812a235ca621cfb8c801f5784"
   }
 }

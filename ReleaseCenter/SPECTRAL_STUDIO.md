@@ -6,7 +6,7 @@ or wrong-source artifacts stop the release. There is no native compilation
 fallback in either Spectral release job. The product build and the central
 installer/signing pipeline remain separate.
 
-## Qualified 0.1.3 — native standalone icon
+## Released 0.1.3 — native standalone icon
 
 Version 0.1.3 adds the Liberty icon to the native macOS application and
 Windows executable. The product source workflow is responsible for
@@ -47,8 +47,8 @@ identifies `Contents/Resources/Icon.icns` with SHA256
 `82b0f8b81ca6d2e8293a79ab4f58e70344582523e6c0375004dc74b152c5aa88`,
 matching the downloaded bundle, and records the 1024- and 256-pixel PNG
 sources. The Windows receipt confirms two PE icon groups and the 16, 32, 48
-and 256 pixel sizes. These source checks do not constitute an Apple
-notarization result for 0.1.3.
+and 256 pixel sizes. The delivery receipt below records the completed Apple
+notarization and final installer checks for 0.1.3.
 
 Release Center imports the full `.app` bundle, including its icon resources,
 and records every input file's SHA256 in `files_before_signing`. It copies the
@@ -57,6 +57,43 @@ the installed EXE hash with that input, preserving its embedded icon. macOS
 signing operates on the imported bundle; the icon is not regenerated in the
 release job. The existing signature, notarization, stapling and Gatekeeper
 gates still apply.
+
+### Verified 0.1.3 delivery
+
+Central [run 49552691273](https://github.com/BSM1973/Liberty-ECHO-86/actions/runs/49552691273)
+completed successfully at Release Center commit
+[`f274ef7d1e1a328dc57ab4a17a295bda19dda39f`](https://github.com/BSM1973/Liberty-ECHO-86/commit/f274ef7d1e1a328dc57ab4a17a295bda19dda39f).
+Its macOS [job 152571207012](https://github.com/BSM1973/Liberty-ECHO-86/actions/runs/49552691273/job/152571207012)
+verified the App Store Connect authentication and Spectral team proof at
+13:36:58 UTC, then received Apple `Accepted` at 13:37:33 UTC. Developer ID
+signatures, stapling, stapled-ticket validation, Gatekeeper and the downloaded
+published package checks all succeeded.
+
+| macOS delivery field | Verified value |
+| --- | --- |
+| Published artifact | [16885688253](https://github.com/BSM1973/Liberty-ECHO-86/actions/runs/49552691273/artifacts/16885688253) |
+| Artifact ZIP SHA256 | `75e2f4256bd8d7541cd6513b6a8a7b45e0780f2f7db09ed045c40dd4cff5a076` |
+| Package | `LIBERTY-spectral-studio-macOS-Universal-v0.1.3-SIGNED-NOTARIZED.pkg` |
+| Final PKG SHA256 | `1f8152ad1124067a4ac41dd3af237856033d53b3c1067893b545c909dc19f1fb` |
+| Apple notarization ID | `c4a27c3c-ad27-4dc6-8c91-fd202d424ccc` |
+| Apple status | `Accepted` |
+| Stapler, Gatekeeper, installer signature | All validated |
+
+The published `RELEASE-PROVENANCE.json` records that final package hash,
+submission ID and all three validation flags as `true`. Its source remains
+`14ee8676254474012cc6f417b3a3a8b33849b0fc`, qualified in source run
+`49543814536`, with `recompiled: false`. The existing native binaries and
+icon resources were imported; this delivery did not recompile the product.
+
+Windows retains [artifact 16881877928](https://github.com/BSM1973/Liberty-ECHO-86/actions/runs/49546064500/artifacts/16881877928)
+from the successful Windows [job 152547827675](https://github.com/BSM1973/Liberty-ECHO-86/actions/runs/49546064500/job/152547827675)
+in the earlier central run `49546064500`. That job verified installation,
+uninstallation, exact native binary hashes and the published installer hash.
+All Windows jobs were skipped in the successful macOS recovery run
+`49552691273`; the Windows installer was neither rebuilt nor republished.
+It remains unsigned by Authenticode. The earlier central run's macOS
+authentication failure is not presented as a successful notarization; the
+accepted macOS delivery is the separate run and receipt above.
 
 ## Historical 0.1.2 source pair
 
@@ -223,8 +260,8 @@ checks. The exact previously accepted Spectral submission
 `e52ee2f0-39ed-4827-be60-7a6acdfffa5a` must still return its matching ID,
 `Accepted` status and original 0.1.2 package name. Keys and probe output stay
 in private temporary files, are never printed and are removed on exit.
-This verifies access to the relevant team; it does not claim acceptance of
-the new package. All publication gates described above remain required.
+This authentication check passed for the 0.1.3 delivery recorded above; its
+new package subsequently completed all required publication gates.
 
 A release push marked `[macos-only]` skips Spectral Windows packaging and
 preserves its already published installer. Manual workflow dispatch packages
@@ -253,7 +290,8 @@ ticket and Gatekeeper checks run on the downloaded files. If a delivery
 check fails after Apple acceptance, verify the existing published artifact;
 do not rerun signing or submit the same package again. The separate
 `verify-spectral-delivery.yml` recovery workflow remains pinned to the
-historical 0.1.2 artifact and must not be used to claim verification of 0.1.3.
+historical 0.1.2 artifact. The 0.1.3 delivery was verified within its successful
+central run `49552691273` and does not use that historical recovery workflow.
 
 Both outputs include checksums and `RELEASE-PROVENANCE.json`: exact source
 SHA and run URL, artifact ID, archive hash, source file hashes and delivery

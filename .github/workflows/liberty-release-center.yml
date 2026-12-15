@@ -172,6 +172,9 @@ jobs:
       - name: Verify downloaded signed package
         uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
           artifact-ids: ${{ steps.publishedMac.outputs.artifact-id }}
           path: verified-macos
           merge-multiple: true
@@ -269,6 +272,9 @@ jobs:
       - name: Download the actual published Windows installer
         uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
           artifact-ids: ${{ steps.windowsInstaller.outputs.artifact-id }}
           path: verified-windows-installer
           merge-multiple: true
@@ -346,6 +352,9 @@ jobs:
       - name: Download published Windows installer
         uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
           artifact-ids: ${{ steps.publishedWindows.outputs.artifact-id }}
           path: verified-windows
           merge-multiple: true

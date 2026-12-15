@@ -69,7 +69,7 @@ spectral = catalog["spectral-studio"]
 assert spectral["repository"] == "BSM1973/Liberty-Spectral-Studio"
 assert spectral["product_name"] == "Liberty Spectral Studio"
 assert spectral["standalone"] is True
-assert spectral["version"] in {"0.1.1", "0.1.2"}
+assert spectral["version"] in {"0.1.1", "0.1.2", "0.1.3"}
 assert re.fullmatch(r"[a-f0-9]{40}", spectral["source_ref"])
 assert len(spectral["qualification_runs"]) == 1 and spectral["qualification_runs"][0] > 0
 assert spectral["macos_distribution_artifact"] > 0 and spectral["windows_distribution_artifact"] > 0
@@ -97,6 +97,16 @@ assert "needs.select.outputs.slug != 'spectral-studio'" in wf.split("  windows-b
 assert "cmake -" not in wf.split("  windows-package:",1)[1].lower()
 assert "cancel-in-progress: false" in wf
 assert "run-id: ${{ needs.select.outputs.windows_source_run }}" in wf
+for step_name, upload_step in (
+    ("Verify downloaded signed package", "publishedMac"),
+    ("Download the actual published Windows installer", "windowsInstaller"),
+    ("Download published Windows installer", "publishedWindows"),
+):
+    step = wf.split(f"      - name: {step_name}\n", 1)[1].split("      - name:", 1)[0]
+    assert "github-token: ${{ github.token }}" in step
+    assert "repository: ${{ github.repository }}" in step
+    assert "run-id: ${{ github.run_id }}" in step
+    assert "artifact-ids: ${{ steps." + upload_step + ".outputs.artifact-id }}" in step
 assert "LIBERTY_STANDALONE" in mac and "app.zip:app:Applications" in mac
 assert "spectral-installer-scripts" in mac
 assert (root/"macos/spectral-installer-scripts/postinstall").stat().st_mode & 0o111

@@ -31,38 +31,21 @@
     "product_name": "Liberty Spectral Studio",
     "cmake_source": ".",
     "target": "LibertySpectralStudio",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "juce_checkout": false,
     "standalone": true,
-    "qualification_mode": "reviewed-windows-only-fix",
-    "source_ref": "f3c465740e721f4dd6d86f2bf1a87d1656edd473",
+    "source_ref": "14ee8676254474012cc6f417b3a3a8b33849b0fc",
     "qualification_runs": [
-      49320016646
+      49543814536
     ],
-    "macos_distribution_artifact": 16773606538,
-    "macos_distribution_digest": "sha256:78f5b9de71cd19ddb8a9e179f711f641f777e4f0975e00aa5a2be3d6eb98519b",
-    "windows_distribution_artifact": 16772548154,
-    "windows_source_ref": "1209c68c06e542a59c25e20f8d76551f1b9e22d0",
-    "windows_source_run": 49322869102,
-    "windows_distribution_digest": "sha256:789697acfdca7c2af32082ca7d0c03d62ecee888e9fcaf765925bbd3569ccbff",
-    "macos_qualification": {
-      "run_conclusion": "failure",
-      "successful_jobs": {
-        "Audio regression tests": 151760365856,
-        "Interface and real audio workflow": 151760745363,
-        "macOS universal AU VST3 Standalone": 151764366792
-      },
-      "unrelated_failure_job": 151764378166,
-      "unrelated_failure_step": "Build plugins and standalone editor",
-      "failure_log_contains": "error C2039: 'ScopedThreadDPIAwarenessSetter': is not a member of 'juce'"
-    },
+    "macos_distribution_artifact": 16881237596,
+    "macos_distribution_digest": "sha256:5620cf7d1e06242618b5dd7ce1acf810693798643fd77bf3b36b03d8f82d78f4",
+    "windows_distribution_artifact": 16880993880,
+    "windows_source_ref": "14ee8676254474012cc6f417b3a3a8b33849b0fc",
+    "windows_source_run": 49543814536,
+    "windows_distribution_digest": "sha256:31a4e86628998d2382184915f832b19016f5f530ee262a356f7dcd0f6d1af76c",
     "windows_qualification": {
-      "run_conclusion": "success",
-      "successful_jobs": {
-        "Audio regression tests": 151770670722,
-        "Interface and real audio workflow": 151770838136,
-        "Windows x64 VST3 Standalone": 151771561782
-      }
+      "run_conclusion": "success"
     }
   },
   "magneto-legends": {

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Isolated signing job: only trusted ReleaseCenter scripts run with secrets.
 # No source checkout or project compilation is executed in this job.
+set +x
 set -euo pipefail
 : "${LIBERTY_PRODUCT_NAME:?}"
 : "${LIBERTY_SLUG:?}"
 : "${LIBERTY_VERSION:?}"
 for key in APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 \
   APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 APPLE_P12_PASSWORD \
-  APPLE_NOTARY_APPLE_ID APPLE_NOTARY_APP_PASSWORD APPLE_NOTARY_TEAM_ID; do
+  APPLE_NOTARY_TEAM_ID; do
   if [[ -z "${!key:-}" ]]; then
     echo "::error::Signing secret $key is not present in the ECHO 86 repository."
     exit 1
@@ -26,11 +27,133 @@ PY
   printf '::add-mask::%s\n' "$APPLE_NOTARY_TEAM_ID"
 fi
 kc="$RUNNER_TEMP/liberty-release-center.keychain-db"
-pass="$(/usr/bin/uuidgen)"
 app="$RUNNER_TEMP/liberty-app.p12"
 installer="$RUNNER_TEMP/liberty-installer.p12"
-trap 'rm -f "$app" "$installer"' EXIT
+notary_temp=""
+keychain_created=false
+cleanup() {
+  rm -f "$app" "$installer"
+  if [[ -n "$notary_temp" ]]; then rm -rf "$notary_temp"; fi
+  if [[ "$keychain_created" == true ]]; then
+    /usr/bin/security delete-keychain "$kc" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+notary_auth="${LIBERTY_NOTARY_AUTH:-apple-id}"
+notary_errors=/dev/stderr
+declare -a notary_args=()
+report_notary_error() {
+  local message="$1" log="$2" http_code
+  http_code="$(/usr/bin/python3 - "$log" <<'PY'
+import pathlib, re, sys
+try:
+    text = pathlib.Path(sys.argv[1]).read_text(errors='replace')
+except OSError:
+    text = ''
+match = re.search(r'\bHTTP(?:\s+status(?:\s+code)?)?\s*[:=]?\s*([45][0-9]{2})\b', text, re.IGNORECASE)
+if match:
+    print(match.group(1))
+PY
+)"
+  if [[ -n "$http_code" ]]; then
+    echo "::error::$message (HTTP $http_code)"
+  else
+    echo "::error::$message"
+  fi
+}
+case "$notary_auth" in
+  apple-id)
+    for key in APPLE_NOTARY_APPLE_ID APPLE_NOTARY_APP_PASSWORD; do
+      if [[ -z "${!key:-}" ]]; then
+        echo "::error::Required Apple ID notarization configuration is missing: $key"
+        exit 1
+      fi
+    done
+    notary_args=(--apple-id "$APPLE_NOTARY_APPLE_ID" \
+      --password "$APPLE_NOTARY_APP_PASSWORD" --team-id "$APPLE_NOTARY_TEAM_ID")
+    ;;
+  app-store-connect)
+    [[ "$LIBERTY_SLUG" == spectral-studio ]] || {
+      echo "::error::App Store Connect notarization is only configured for Spectral Studio."
+      exit 1
+    }
+    for key in IOS_ASC_PRIVATE_KEY IOS_ASC_KEY_ID IOS_ASC_ISSUER_ID IOS_TEAM_ID; do
+      if [[ -z "${!key:-}" ]]; then
+        echo "::error::Required shared App Store Connect notarization configuration is missing: $key"
+        exit 1
+      fi
+    done
+    normalized_ids="$(/usr/bin/python3 - <<'PY'
+import os, re, sys
+key_id = os.environ['IOS_ASC_KEY_ID'].strip()
+issuer_id = os.environ['IOS_ASC_ISSUER_ID'].strip()
+team_id = os.environ['IOS_TEAM_ID'].strip()
+if (not re.fullmatch(r'[A-Z0-9]{10}', key_id)
+        or not re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', issuer_id)
+        or not re.fullmatch(r'[A-Z0-9]{10}', team_id)):
+    sys.exit('::error::Invalid App Store Connect notarization identifiers.')
+if team_id != os.environ['APPLE_NOTARY_TEAM_ID'].strip():
+    sys.exit('::error::Configured Apple signing and API teams do not match.')
+print(key_id, issuer_id, team_id)
+PY
+)"
+    read -r api_key_id api_issuer_id api_team_id <<< "$normalized_ids"
+    unset normalized_ids
+    printf '::add-mask::%s\n' "$api_key_id" "$api_issuer_id" "$api_team_id"
+    notary_temp="$(umask 077; mktemp -d "$RUNNER_TEMP/liberty-notary.XXXXXX")"
+    notary_key="$notary_temp/AuthKey.p8"
+    notary_errors="$notary_temp/submit-error.log"
+    (
+      umask 077
+      printf '%s\n' "$IOS_ASC_PRIVATE_KEY" > "$notary_key"
+      : > "$notary_errors"
+    )
+    unset IOS_ASC_PRIVATE_KEY
+    if ! /usr/bin/openssl pkey -in "$notary_key" -noout -passin pass: >/dev/null 2>/dev/null; then
+      echo "::error::Invalid App Store Connect private key."
+      exit 1
+    fi
+    notary_args=(--key "$notary_key" --key-id "$api_key_id" --issuer "$api_issuer_id")
+    if ! (
+      umask 077
+      /usr/bin/xcrun notarytool history "${notary_args[@]}" --output-format json \
+        > "$notary_temp/history.json" 2> "$notary_temp/probe-error.log" || exit 1
+      /usr/bin/xcrun notarytool info e52ee2f0-39ed-4827-be60-7a6acdfffa5a \
+        "${notary_args[@]}" --output-format json \
+        > "$notary_temp/info.json" 2> "$notary_temp/probe-error.log" || exit 1
+    ); then
+      report_notary_error "App Store Connect notarization authentication or team proof failed." "$notary_temp/probe-error.log"
+      exit 1
+    fi
+    if ! /usr/bin/python3 - "$notary_temp/history.json" "$notary_temp/info.json" <<'PY'
+import json, pathlib, sys
+try:
+    history = json.loads(pathlib.Path(sys.argv[1]).read_text())
+    info = json.loads(pathlib.Path(sys.argv[2]).read_text())
+    valid = (isinstance(history, dict) and isinstance(info, dict)
+             and info.get('id') == 'e52ee2f0-39ed-4827-be60-7a6acdfffa5a'
+             and info.get('status') == 'Accepted'
+             and info.get('name') == 'LIBERTY-spectral-studio-macOS-Universal-v0.1.2-SIGNED-NOTARIZED.pkg')
+except (OSError, ValueError, TypeError):
+    valid = False
+sys.exit(0 if valid else 1)
+PY
+    then
+      echo "::error::App Store Connect notarization team proof is invalid."
+      exit 1
+    fi
+    echo "App Store Connect notarization authentication and Spectral team proof verified."
+    ;;
+  *)
+    echo "::error::Unsupported notarization authentication mode."
+    exit 1
+    ;;
+esac
+pass="$(/usr/bin/uuidgen)"
 /usr/bin/security create-keychain -p "$pass" "$kc"
+keychain_created=true
 /usr/bin/security set-keychain-settings -lut 21600 "$kc"
 /usr/bin/security unlock-keychain -p "$pass" "$kc"
 /usr/bin/security list-keychains -d user -s "$kc"
@@ -125,11 +248,15 @@ if [[ "${LIBERTY_STANDALONE:-false}" == true ]]; then
 fi
 
 response="$RUNNER_TEMP/liberty-notarization.json"
-/usr/bin/xcrun notarytool submit "$package" \
-  --apple-id "$APPLE_NOTARY_APPLE_ID" \
-  --password "$APPLE_NOTARY_APP_PASSWORD" \
-  --team-id "$APPLE_NOTARY_TEAM_ID" \
-  --wait --output-format json > "$response"
+if ! /usr/bin/xcrun notarytool submit "$package" "${notary_args[@]}" \
+  --wait --output-format json > "$response" 2> "$notary_errors"; then
+  if [[ "$notary_auth" == app-store-connect ]]; then
+    report_notary_error "Apple notarization submission failed. No installer is published." "$notary_errors"
+  else
+    echo "::error::Apple notarization submission failed. No installer is published."
+  fi
+  exit 1
+fi
 status="$(/usr/bin/python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("status","Unknown"))' "$response")"
 echo "Apple notary status: $status"
 if [[ "$status" != "Accepted" ]]; then

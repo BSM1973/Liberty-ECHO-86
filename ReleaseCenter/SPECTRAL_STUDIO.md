@@ -212,6 +212,24 @@ and Gatekeeper and installer signature checks succeed. The downloaded
 published PKG is checked again. This flow makes one Apple submission; it
 does not add a separate DMG notarization circuit.
 
+Spectral explicitly selects `LIBERTY_NOTARY_AUTH=app-store-connect` and uses
+the existing repository secrets `IOS_ASC_PRIVATE_KEY` (raw PEM `.p8`),
+`IOS_ASC_KEY_ID`, `IOS_ASC_ISSUER_ID` and `IOS_TEAM_ID`. No iOS workflow,
+environment, protection or secret is changed. Other products retain Apple ID
+authentication. Before importing signing certificates, the script validates
+the identifiers, requires the API team to equal `APPLE_NOTARY_TEAM_ID`,
+validates the private key and performs read-only Notary `history` and `info`
+checks. The exact previously accepted Spectral submission
+`e52ee2f0-39ed-4827-be60-7a6acdfffa5a` must still return its matching ID,
+`Accepted` status and original 0.1.2 package name. Keys and probe output stay
+in private temporary files, are never printed and are removed on exit.
+This verifies access to the relevant team; it does not claim acceptance of
+the new package. All publication gates described above remain required.
+
+A release push marked `[macos-only]` skips Spectral Windows packaging and
+preserves its already published installer. Manual workflow dispatch packages
+Windows only when `build_windows` is explicitly enabled.
+
 The Windows packaging job downloads the exact qualified x64 binaries. It
 uses the central Inno Setup packager to install the VST3 and standalone,
 French/English setup, Start Menu shortcuts, documentation and an uninstaller.

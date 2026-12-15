@@ -422,3 +422,5 @@ jobs:
           $b = (Get-FileHash -LiteralPath "verified-windows/$name" -Algorithm SHA256).Hash
           if ($a -ne $b) { throw 'Delivered installer hash mismatch' }
           Write-Host "Verified Windows installer SHA256 $b"
+
+# Vocal Studio 1.0.2 uses the pinned qualified artifacts.

@@ -10,7 +10,7 @@ import subprocess
 import uuid
 import xml.etree.ElementTree as ET
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 DOC_DIR = Path("Library/Application Support/Liberty Music Software/ARRANGIA")
 FORMATS = {
     "au": Path("Library/Audio/Plug-Ins/Components/ARRANGIA.component"),

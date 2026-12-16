@@ -14,8 +14,8 @@
 [Setup]
 AppId={{6A2B0CB4-5420-492B-95EC-8194A41B2E32}
 AppName=ARRANGIA
-AppVersion=0.4.0
-AppVerName=ARRANGIA 0.4.0
+AppVersion=0.5.0
+AppVerName=ARRANGIA 0.5.0
 AppPublisher=Liberty Music Software
 AppPublisherURL=https://libertymusicsoftware.com
 AppSupportURL=https://github.com/BSM1973/Liberty-Arrangia
@@ -32,15 +32,15 @@ LanguageDetectionMethod=none
 ShowLanguageDialog=yes
 WizardStyle=modern
 OutputDir={#OutputDirectory}
-OutputBaseFilename=LIBERTY-arrangia-Windows-x64-v0.4.0-UNSIGNED
-VersionInfoVersion=0.4.0.0
+OutputBaseFilename=LIBERTY-arrangia-Windows-x64-v0.5.0-UNSIGNED
+VersionInfoVersion=0.5.0.0
 VersionInfoProductName=ARRANGIA
-VersionInfoProductVersion=0.4.0
+VersionInfoProductVersion=0.5.0
 VersionInfoCompany=Liberty Music Software
 Compression=lzma2
 SolidCompression=yes
 Uninstallable=yes
-UninstallDisplayName=ARRANGIA 0.4.0
+UninstallDisplayName=ARRANGIA 0.5.0
 UninstallDisplayIcon={uninstallexe}
 SetupLogging=yes
 ; Never terminate or restart a DAW, including during silent installation.

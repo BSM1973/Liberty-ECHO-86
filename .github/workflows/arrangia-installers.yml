@@ -1,4 +1,4 @@
-name: ARRANGIA — installers from validated v0.4.0
+name: ARRANGIA — installers from validated v0.5.0
 
 on:
   workflow_dispatch:
@@ -22,7 +22,7 @@ permissions:
   actions: read
 
 env:
-  LIBERTY_VERSION: '0.4.0'
+  LIBERTY_VERSION: '0.5.0'
 
 jobs:
   policy:
@@ -56,7 +56,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 150
     concurrency:
-      group: liberty-arrangia-macos-0-4-0
+      group: liberty-arrangia-macos-0-5-0
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -71,8 +71,8 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: BSM1973/Liberty-Arrangia
-          run-id: 49334461051
-          artifact-ids: 16782223143
+          run-id: 49754477669
+          artifact-ids: 16979007279
           path: frozen-arrangia
           merge-multiple: true
       - name: Verify hashes, versions, architectures and ad-hoc signatures
@@ -85,7 +85,7 @@ jobs:
         shell: bash
         run: |
           bash ReleaseCenter/arrangia/macos/validate_unsigned_install.sh \
-            --installer-path "$PWD/release-output/LIBERTY-arrangia-macOS-Universal-v0.4.0-UNSIGNED.pkg" \
+            --installer-path "$PWD/release-output/LIBERTY-arrangia-macOS-Universal-v0.5.0-UNSIGNED.pkg" \
             --approved-dir "$PWD/approved" \
             --evidence-dir "$PWD/release-evidence/macOS"
       - name: Sign, submit once to Apple, staple and verify
@@ -101,7 +101,7 @@ jobs:
         uses: actions/upload-artifact@v4
         id: publishedMac
         with:
-          name: LIBERTY-arrangia-macOS-Universal-v0.4.0-SIGNED-NOTARIZED
+          name: LIBERTY-arrangia-macOS-Universal-v0.5.0-SIGNED-NOTARIZED
           path: |
             release-output/*SIGNED-NOTARIZED.pkg
             release-output/*SIGNED-NOTARIZED.pkg.sha256
@@ -159,7 +159,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     concurrency:
-      group: liberty-arrangia-windows-0-4-0
+      group: liberty-arrangia-windows-0-5-0
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
@@ -174,8 +174,8 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: BSM1973/Liberty-Arrangia
-          run-id: 49334461051
-          artifact-ids: 16779463961
+          run-id: 49754477669
+          artifact-ids: 16977339431
           path: frozen-arrangia
           merge-multiple: true
       - name: Verify archive and PE identities without recompilation
@@ -192,7 +192,7 @@ jobs:
         uses: actions/upload-artifact@v4
         id: publishedWindows
         with:
-          name: LIBERTY-arrangia-Windows-x64-v0.4.0-EXE-UNSIGNED
+          name: LIBERTY-arrangia-Windows-x64-v0.5.0-EXE-UNSIGNED
           path: |
             release-output/*.exe
             release-output/*.exe.sha256

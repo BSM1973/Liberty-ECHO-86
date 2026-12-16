@@ -23,7 +23,7 @@ for key in APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 APPLE_DEVELOPER_ID_INSTALLE
   APPLE_P12_PASSWORD APPLE_NOTARY_APPLE_ID APPLE_NOTARY_APP_PASSWORD APPLE_NOTARY_TEAM_ID; do
   [[ -z "${!key:-}" ]] || fail "Installation validation must not receive Apple secrets: $key is present."
 done
-[[ -f "$installer" && "$(basename "$installer")" == LIBERTY-arrangia-macOS-Universal-v0.4.0-UNSIGNED.pkg ]] ||
+[[ -f "$installer" && "$(basename "$installer")" == LIBERTY-arrangia-macOS-Universal-v0.5.0-UNSIGNED.pkg ]] ||
   fail "Expected ARRANGIA's explicitly unsigned qualification package."
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 approved_dir="$(cd "$approved_dir" && pwd -P)"
@@ -66,7 +66,7 @@ for kind in "${receipts[@]}"; do
 import plistlib, sys
 with open(sys.argv[1], 'rb') as stream:
     receipt = plistlib.load(stream)
-assert receipt['pkg-version'] == '0.4.0', 'Installed version mismatch'
+assert receipt['pkg-version'] == '0.5.0', 'Installed version mismatch'
 assert receipt['pkgid'] == 'com.libertymusicsoftware.arrangia.' + sys.argv[2], 'Installed receipt mismatch'
 PY
 done

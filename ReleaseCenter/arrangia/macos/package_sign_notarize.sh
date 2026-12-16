@@ -30,8 +30,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$mode" == unsigned || "$mode" == sign ]] || { usage; exit 2; }
 [[ "$(uname -s)" == Darwin ]] || fail "This packager requires macOS and Apple's packaging tools."
-version="${LIBERTY_VERSION:-0.4.0}"
-[[ "$version" == 0.4.0 ]] || fail "This importer/packager is pinned to qualified ARRANGIA 0.4.0."
+version="${LIBERTY_VERSION:-0.5.0}"
+[[ "$version" == 0.5.0 ]] || fail "This importer/packager is pinned to qualified ARRANGIA 0.5.0."
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 approved_dir="$(cd "$approved_dir" && pwd -P)"
 output_dir="$(/usr/bin/python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "$output_dir")"

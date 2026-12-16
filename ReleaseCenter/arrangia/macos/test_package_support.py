@@ -33,7 +33,7 @@ class PackageTests(unittest.TestCase):
             component.mkdir()
             (component / "PackageInfo").write_text(
                 f'<pkg-info identifier="com.libertymusicsoftware.arrangia.{kind}" '
-                'version="0.4.0" install-location="/"><relocate/></pkg-info>')
+                'version="0.5.0" install-location="/"><relocate/></pkg-info>')
             location = (support.FORMATS[kind] / "Contents/Info.plist" if kind in support.FORMATS
                         else support.DOC_DIR / "INSTALLATION.md")
             for base in (self.roots / kind, component / "Payload"):
@@ -144,7 +144,7 @@ class RuntimeEntitlementTests(unittest.TestCase):
 
 
 class NotaryHistoryTests(unittest.TestCase):
-    candidate = "LIBERTY-arrangia-macOS-Universal-v0.4.0-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
+    candidate = "LIBERTY-arrangia-macOS-Universal-v0.5.0-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
     submission_id = "cb23186c-f3a1-4f71-bc04-8795f39fca45"
 
     def test_team_id_trims_only_outer_whitespace_and_requires_exact_format(self):

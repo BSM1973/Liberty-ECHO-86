@@ -20,11 +20,11 @@ function Read-ApprovedRelease {
     $pinPath = Join-Path $PSScriptRoot '../approved-build.json'
     $pin = Get-Content -LiteralPath $pinPath -Raw | ConvertFrom-Json
     if ($manifest.schema_version -ne 1 -or $manifest.product -cne 'ARRANGIA' -or
-        $manifest.version -cne '0.4.0' -or $manifest.platform -cne 'windows' -or
+        $manifest.version -cne '0.5.0' -or $manifest.platform -cne 'windows' -or
         $manifest.source_repository -cne 'BSM1973/Liberty-Arrangia' -or
         $manifest.source_sha -notmatch '^[0-9a-f]{40}$' -or
         $manifest.validation.api_qualified -ne $true) {
-        throw 'The approved source manifest does not describe the API-qualified ARRANGIA 0.4.0 Windows release.'
+        throw 'The approved source manifest does not describe the API-qualified ARRANGIA 0.5.0 Windows release.'
     }
     if ($manifest.approved_build_sha256 -cne (Get-ReleaseHash $pinPath) -or
         $manifest.source_sha -cne $pin.source_sha -or $manifest.source_repository -cne $pin.source_repository -or
@@ -83,7 +83,7 @@ function Get-ApprovedBinaryInfo {
     } finally { $reader.Dispose(); $stream.Dispose() }
     $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
     $numericVersion = '{0}.{1}.{2}.{3}' -f $version.FileMajorPart, $version.FileMinorPart, $version.FileBuildPart, $version.FilePrivatePart
-    if ($numericVersion -cne '0.4.0.0') { throw "Expected PE version 0.4.0.0, found $numericVersion in $Path" }
+    if ($numericVersion -cne '0.5.0.0') { throw "Expected PE version 0.5.0.0, found $numericVersion in $Path" }
     return [ordered]@{
         architecture = 'x64'; file_version = $numericVersion
         product_version = $version.ProductVersion; sha256 = Get-ReleaseHash $Path

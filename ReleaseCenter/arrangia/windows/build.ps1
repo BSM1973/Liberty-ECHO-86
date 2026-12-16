@@ -21,7 +21,7 @@ foreach ($directory in @($OutputDir, $EvidenceDir, $WorkDir)) {
 }
 $reportPath = Join-Path $EvidenceDir 'package-build.json'
 $report = [ordered]@{
-    schema_version = 1; product = 'ARRANGIA'; version = '0.4.0'; status = 'running'
+    schema_version = 1; product = 'ARRANGIA'; version = '0.5.0'; status = 'running'
     native_compilation = $false; payload_modified = $false
     started_utc = [DateTime]::UtcNow.ToString('o')
 }
@@ -33,7 +33,7 @@ function Download-OfficialMicrosoftFile {
     $handler.AllowAutoRedirect = $false
     $client = [Net.Http.HttpClient]::new($handler)
     $client.Timeout = [TimeSpan]::FromMinutes(10)
-    $client.DefaultRequestHeaders.UserAgent.ParseAdd('ARRANGIA-Release-Center/0.4.0')
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('ARRANGIA-Release-Center/0.5.0')
     $current = $Uri
     $redirects = @()
     try {
@@ -112,7 +112,7 @@ try {
     if ([version]$vc.file_version -lt [version]'14.44.35207.0') { throw 'Downloaded VC++ redistributable is older than the qualified MSVC toolset.' }
     $webview = Get-MicrosoftPrerequisite 'Microsoft Edge WebView2 Evergreen Bootstrapper' 'MicrosoftEdgeWebview2Setup.exe' 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' 100KB
     $prerequisites = [ordered]@{
-        schema_version = 1; product = 'ARRANGIA'; version = '0.4.0'
+        schema_version = 1; product = 'ARRANGIA'; version = '0.5.0'
         required_vc_x64_version = '14.44.35207.0'; webview2_scope = 'per-machine'
         internet_required_if_webview2_missing = $true
         prerequisites = @($vc, $webview)
@@ -144,7 +144,7 @@ try {
     $env:ARRANGIA_PREREQUISITE_DIR = $WorkDir
     $env:ARRANGIA_VC_SHA256 = $vc.sha256
     $env:ARRANGIA_WEBVIEW_SHA256 = $webview.sha256
-    $installer = Join-Path $OutputDir 'LIBERTY-arrangia-Windows-x64-v0.4.0-UNSIGNED.exe'
+    $installer = Join-Path $OutputDir 'LIBERTY-arrangia-Windows-x64-v0.5.0-UNSIGNED.exe'
     if (Test-Path -LiteralPath $installer) { throw "Refusing to overwrite an existing installer: $installer" }
     & $iscc (Join-Path $PSScriptRoot 'ARRANGIA.iss') 2>&1 | Tee-Object -FilePath (Join-Path $EvidenceDir 'iscc.log')
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }

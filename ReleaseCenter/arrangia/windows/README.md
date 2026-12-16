@@ -1,4 +1,4 @@
-# ARRANGIA 0.4.0 — Windows installer
+# ARRANGIA 0.5.0 — Windows installer
 
 This package consumes the exact, API-qualified Windows artifact pinned in
 `../approved-build.json`. It does not compile, patch, or sign ARRANGIA binaries.
@@ -19,7 +19,7 @@ approved sources, mismatched provenance, changed bytes, missing Inno Setup, or
 an invalid Microsoft prerequisite signature are fatal errors. There is no
 plugin rebuild or replacement-artifact fallback.
 
-The scripts require release `0.4.0` and PE version `0.4.0.0`. The imported
+The scripts require release `0.5.0` and PE version `0.5.0.0`. The imported
 manifest must also match the exact SHA256 of `approved-build.json`, its source
 commit, version, and Windows artifact identity and archive hash. An older pin
 or payload therefore stops packaging; update the complete approved pin only
@@ -42,13 +42,40 @@ rules for product/shared folders, user sessions, presets, or WebView2 data.
 Setup does not close or restart a DAW. Close applications using ARRANGIA before
 installing or uninstalling it.
 
-## External instruments in ARRANGIA 0.4.0
+## First launch: language and musical browser
+
+ARRANGIA starts in French for a new user profile. The visible **FR / EN**
+buttons switch the interface language. The choice is remembered for the user,
+including after the native window is closed and reopened, independently of
+arrangement sessions and DAW projects.
+
+The musical browser covers ten families of styles and sessions. Use its search
+and filters to find an arrangement, inspect its details, and load it. The style
+browser remains available alongside the eight workspaces.
+
+## External instruments in ARRANGIA 0.5.0
 
 The native Windows application and plug-in can host one compatible 64-bit
-VST3 instrument for each of the six musicians. Users scan their installed
-instruments explicitly, select a catalogue entry, and can open its editor,
-bypass it, or remove the assignment. A bypassed or missing assigned instrument
-is silent; removing its assignment restores ARRANGIA's internal instrument.
+VST3 instrument for each of the six musicians. In the default French interface:
+
+1. Click the global **Charger un plug-in…** button in the navigation bar. The
+   same command is available on each musician’s strip and in the Groupe view.
+2. Choose the target under **Musicien à remplacer**, for example **Piano**.
+3. Click **Analyser les plug-ins**, or **Choisir un fichier ou un dossier…** to
+   locate an installed VST3 instrument or a folder containing instruments.
+4. Select an instrument in the list, then click **Charger pour Piano**. The
+   button names the chosen musician. Wait until its status is **Prêt**.
+5. Click **Ouvrir l’éditeur** to choose its sound in the plug-in’s own interface.
+6. In standalone ARRANGIA, click **Lire** to play the arrangement. When ARRANGIA
+   runs inside a DAW, start playback using the DAW’s transport.
+
+Loading selects the local instrument route. A loaded assignment can be
+bypassed, changed with **Changer de plug-in…**, or removed with **Utiliser
+l’instrument interne**. A bypassed or missing assigned instrument is silent;
+removing its assignment restores ARRANGIA’s internal instrument. If scanning
+or loading fails, open **Détails de l’analyse** to inspect the reported reason.
+Compatibility depends on the individual instrument; this package does not
+claim validation of every third-party plug-in.
 
 External instruments and their licenses are supplied by the user. This
 installer does not install, update, register, scan, or remove those plug-ins.
@@ -84,13 +111,13 @@ Official distribution references:
 `test-installer.ps1` refuses to run outside a disposable GitHub-hosted Windows
 runner. It exercises complete French, VST3-only English, and standalone-only
 French installs. Every selected payload file must match its approved SHA256
-and length; both PE binaries must remain x64 version `0.4.0.0`. It checks the
+and length; both PE binaries must remain x64 version `0.5.0.0`. It checks the
 machine prerequisites, correct uninstall registration and component shortcut,
 then uninstalls each scenario. Unrelated marker files inside the product and
 shared directories, plus user preset/WebView2 state, must survive byte-for-byte.
 The shared Microsoft runtimes must remain installed.
 
-Delivery: `release-output/LIBERTY-arrangia-Windows-x64-v0.4.0-UNSIGNED.exe`, plus
+Delivery: `release-output/LIBERTY-arrangia-Windows-x64-v0.5.0-UNSIGNED.exe`, plus
 its `.sha256` sidecar. Evidence under `release-evidence/windows` contains
 `package-build.json`, `installer-tests.json`, `source-manifest.json`,
 `prerequisites-manifest.json`, the Inno compiler log, and each install/uninstall

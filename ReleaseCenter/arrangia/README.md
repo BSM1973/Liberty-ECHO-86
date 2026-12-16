@@ -1,4 +1,4 @@
-# ARRANGIA — installateurs de la version 0.4.0
+# ARRANGIA — installateurs de la version 0.5.0
 
 Cette procédure du **Liberty Release Center** importe les binaires déjà validés
 de `BSM1973/Liberty-Arrangia`. Elle ne compile ni le plugin, ni JUCE, ni son
@@ -6,29 +6,29 @@ interface. Les certificats restent dans les secrets du dépôt du Release Center
 
 ## Source figée
 
-- Commit produit : `68087a1830ad2137bfcfd4a703189f152eebe981`.
-- [Compilation native et qualification, passe 11](https://github.com/BSM1973/Liberty-Arrangia/actions/runs/49334461051).
-- [Qualification de l’interface](https://github.com/BSM1973/Liberty-Arrangia/actions/runs/49334460800).
+- Commit produit : `43678166c26d8c2a86f553d351943986eff2f86a`.
+- [Compilation native et qualification, passe 13](https://github.com/BSM1973/Liberty-Arrangia/actions/runs/49754477669).
+- [Qualification de l’interface](https://github.com/BSM1973/Liberty-Arrangia/actions/runs/49754477441).
 - Révision JUCE : `e929d107f59a7d14d826236bbe66fcc4ee46fdc8`.
-- Artefact macOS universel : `16782223143`, `ARRANGIA-macOS-universal-unsigned-development-11`.
-- Artefact Windows x64 : `16779463961`, `ARRANGIA-Windows-x64-unsigned-development-11`.
+- Artefact macOS universel : `16979007279`, `ARRANGIA-macOS-universal-unsigned-development-13`.
+- Artefact Windows x64 : `16977339431`, `ARRANGIA-Windows-x64-unsigned-development-13`.
 
 Les deux workflows ont réussi sur ce même commit `main`, événement `push`.
 Les archives de distribution internes sont figées par leurs SHA256 :
 
 | Archive | SHA256 | Charge décompressée |
 |---|---|---|
-| `ARRANGIA-0.4.0-macOS-universal-unsigned-development.zip` | `4d714c38ca7544711d82d0b1bde1f2c115d42a5cbfb443ecfe70a1701308b97c` | 66 682 498 octets, 17 fichiers |
-| `ARRANGIA-0.4.0-Windows-x64-unsigned-development.zip` | `67383344af0d708c7d6a16c2abfd85c3a61f852194c79098d0676bf4451551c6` | 16 624 943 octets, 6 fichiers |
+| `ARRANGIA-0.5.0-macOS-universal-unsigned-development.zip` | `38ae42255511822420a615d2945823b9ad9bde3899ca93641f6e0b026120f47f` | 67 690 802 octets, 17 fichiers |
+| `ARRANGIA-0.5.0-Windows-x64-unsigned-development.zip` | `6ccb126b247c2ba48f514ce1fde4222364f5f47c8dec2c0d2cf19d24d68e7257` | 16 949 039 octets, 6 fichiers |
 
-Les trois bundles Mac sont universels `x86_64`/`arm64`, version `0.4.0`, avec un
+Les trois bundles Mac sont universels `x86_64`/`arm64`, version `0.5.0`, avec un
 minimum macOS `11.0` pour chaque architecture. L’AU conserve `aumu/Arng/Lbms`
-et sa version empaquetée vaut `1024`. Les deux binaires Windows sont x64,
-version PE `0.4.0.0`, construits avec MSVC `14.44.35207` ; les prérequis
+et sa version empaquetée vaut `1280`. Les deux binaires Windows sont x64,
+version PE `0.5.0.0`, construits avec MSVC `14.44.35207` ; les prérequis
 Microsoft prévus sont conservés. Les deux archives passent les limites et la
 liste exacte de fichiers de l’importateur, sans relâcher les contrôles.
 
-Les jobs passent `--expected-version 0.4.0` à l’importateur pour refuser une
+Les jobs passent `--expected-version 0.5.0` à l’importateur pour refuser une
 approbation d’une autre version avant tout appel API. Les identifiants produit,
 reçus Mac, AppId Windows et destinations sont conservés pour permettre la mise à
 jour des installations existantes. Les artefacts
@@ -41,12 +41,29 @@ leur branche et le workflow attendu, puis les métadonnées des artefacts et les
 octets téléchargés. Un artefact expiré, absent ou différent arrête la procédure.
 Il n’existe aucun choix automatique du « dernier build » ni fallback de compilation.
 
+## Nouveautés de cette livraison
+
+Le navigateur musical réunit dix familles, les styles, les sessions d’usine,
+les sessions personnelles, les favoris et des filtres combinables. L’interface
+démarre en français et mémorise le choix FR/EN en dehors de l’état musical.
+Le bouton « Charger un plug-in… » est visible dans la navigation globale et
+sur chacune des six tranches de musicien. Le catalogue des instruments installés
+peut être recherché et filtré par fabricant ou format ; l’analyse d’un dossier
+ordinaire, sa progression, son annulation et ses diagnostics sont pris en charge.
+
+La qualification source comprend 31 contrôles de hosting sur Windows et 33 sur
+Mac, 26 contrôles de l’éditeur natif sur chaque système et AUval sur Mac.
+Les fixtures VST3 et AU conservent leurs quatre canaux de sortie natifs, dont
+deux canaux principaux rendus. Les fixtures restent exclusivement dans les
+preuves de développement. Ces contrôles ne certifient pas tous les instruments
+commerciaux.
+
 ## Livrables
 
 | Système | Fichier | Contenu |
 |---|---|---|
-| macOS 11+, Intel et Apple Silicon | `LIBERTY-arrangia-macOS-Universal-v0.4.0-SIGNED-NOTARIZED.pkg` | AU, VST3 et application autonome, formats sélectionnables |
-| Windows 10/11, x64 | `LIBERTY-arrangia-Windows-x64-v0.4.0-UNSIGNED.exe` | VST3 et application autonome, désinstallateur Windows |
+| macOS 11+, Intel et Apple Silicon | `LIBERTY-arrangia-macOS-Universal-v0.5.0-SIGNED-NOTARIZED.pkg` | AU, VST3 et application autonome, formats sélectionnables |
+| Windows 10/11, x64 | `LIBERTY-arrangia-Windows-x64-v0.5.0-UNSIGNED.exe` | VST3 et application autonome, désinstallateur Windows |
 
 Les noms ci-dessus désignent les sorties attendues. Seuls les artefacts d’un
 workflow réussi constituent les livrables qualifiés. Le nom `SIGNED-NOTARIZED`
@@ -76,7 +93,7 @@ Microsoft ne constitue pas une signature de l’installateur ARRANGIA.
 
 ## Lancement
 
-Workflow : [ARRANGIA — installers from validated v0.4.0](https://github.com/BSM1973/Liberty-ECHO-86/actions/workflows/arrangia-installers.yml).
+Workflow : [ARRANGIA — installers from validated v0.5.0](https://github.com/BSM1973/Liberty-ECHO-86/actions/workflows/arrangia-installers.yml).
 
 Le lancement manuel sur `main` expose deux cases :
 

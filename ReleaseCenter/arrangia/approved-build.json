@@ -1,31 +1,31 @@
 {
   "schema_version": 1,
   "product": "ARRANGIA",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "source_repository": "BSM1973/Liberty-Arrangia",
-  "source_sha": "68087a1830ad2137bfcfd4a703189f152eebe981",
+  "source_sha": "43678166c26d8c2a86f553d351943986eff2f86a",
   "source_branch": "main",
   "source_event": "push",
   "juce_revision": "e929d107f59a7d14d826236bbe66fcc4ee46fdc8",
   "qualification_runs": {
     "native": {
-      "id": 49334461051,
+      "id": 49754477669,
       "name": "Native AU VST3 and Standalone",
       "workflow_path": ".github/workflows/native.yml"
     },
     "ui": {
-      "id": 49334460800,
+      "id": 49754477441,
       "name": "UI build and checks",
       "workflow_path": ".github/workflows/ui.yml"
     }
   },
   "artifacts": {
     "macos": {
-      "id": 16782223143,
-      "name": "ARRANGIA-macOS-universal-unsigned-development-11",
-      "filename": "ARRANGIA-0.4.0-macOS-universal-unsigned-development.zip",
-      "sha256": "4d714c38ca7544711d82d0b1bde1f2c115d42a5cbfb443ecfe70a1701308b97c",
-      "root_prefix": "ARRANGIA-0.4.0-macOS-universal-unsigned-development/",
+      "id": 16979007279,
+      "name": "ARRANGIA-macOS-universal-unsigned-development-13",
+      "filename": "ARRANGIA-0.5.0-macOS-universal-unsigned-development.zip",
+      "sha256": "38ae42255511822420a615d2945823b9ad9bde3899ca93641f6e0b026120f47f",
+      "root_prefix": "ARRANGIA-0.5.0-macOS-universal-unsigned-development/",
       "architectures": [
         "x86_64",
         "arm64"
@@ -33,10 +33,10 @@
       "minimum_os": "11.0"
     },
     "windows": {
-      "id": 16779463961,
-      "name": "ARRANGIA-Windows-x64-unsigned-development-11",
-      "filename": "ARRANGIA-0.4.0-Windows-x64-unsigned-development.zip",
-      "sha256": "67383344af0d708c7d6a16c2abfd85c3a61f852194c79098d0676bf4451551c6",
+      "id": 16977339431,
+      "name": "ARRANGIA-Windows-x64-unsigned-development-13",
+      "filename": "ARRANGIA-0.5.0-Windows-x64-unsigned-development.zip",
+      "sha256": "6ccb126b247c2ba48f514ce1fde4222364f5f47c8dec2c0d2cf19d24d68e7257",
       "root_prefix": "",
       "architectures": [
         "x86_64"
@@ -52,6 +52,6 @@
     "type": "aumu",
     "subtype": "Arng",
     "manufacturer": "Lbms",
-    "version": 1024
+    "version": 1280
   }
 }

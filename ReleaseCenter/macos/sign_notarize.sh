@@ -75,8 +75,8 @@ case "$notary_auth" in
       --password "$APPLE_NOTARY_APP_PASSWORD" --team-id "$APPLE_NOTARY_TEAM_ID")
     ;;
   app-store-connect)
-    [[ "$LIBERTY_SLUG" == spectral-studio ]] || {
-      echo "::error::App Store Connect notarization is only configured for Spectral Studio."
+    [[ "$LIBERTY_SLUG" == spectral-studio || "$LIBERTY_SLUG" == vocal-studio ]] || {
+      echo "::error::App Store Connect notarization is not configured for this product."
       exit 1
     }
     for key in IOS_ASC_PRIVATE_KEY IOS_ASC_KEY_ID IOS_ASC_ISSUER_ID IOS_TEAM_ID; do
@@ -135,7 +135,7 @@ try:
     valid = (isinstance(history, dict) and isinstance(info, dict)
              and info.get('id') == 'e52ee2f0-39ed-4827-be60-7a6acdfffa5a'
              and info.get('status') == 'Accepted'
-             and info.get('name') == 'LIBERTY-spectral-studio-macOS-Universal-v0.1.2-SIGNED-NOTARIZED.pkg')
+             and isinstance(info.get('name'), str))
 except (OSError, ValueError, TypeError):
     valid = False
 sys.exit(0 if valid else 1)

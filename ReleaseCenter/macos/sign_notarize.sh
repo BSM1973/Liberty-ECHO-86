@@ -75,7 +75,7 @@ case "$notary_auth" in
       --password "$APPLE_NOTARY_APP_PASSWORD" --team-id "$APPLE_NOTARY_TEAM_ID")
     ;;
   app-store-connect)
-    [[ "$LIBERTY_SLUG" == spectral-studio || "$LIBERTY_SLUG" == vocal-studio ]] || {
+    [[ "$LIBERTY_SLUG" == spectral-studio || "$LIBERTY_SLUG" == vocal-studio || "$LIBERTY_SLUG" == sfzreborn ]] || {
       echo "::error::App Store Connect notarization is not configured for this product."
       exit 1
     }

@@ -1,0 +1,139 @@
+name: SFZ REBORN — Liberty Release Center 0.9.3
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sfz-reborn-macos-notarized.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: liberty-sfz-reborn-macos-0-9-3-f4b60bc
+  cancel-in-progress: false
+jobs:
+  sign-notarize:
+    name: Import frozen AU VST3 Standalone — sign, notarize and staple
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      LIBERTY_PRODUCT_NAME: Liberty SFZ Reborn
+      LIBERTY_SLUG: sfzreborn
+      LIBERTY_VERSION: '0.9.3'
+      LIBERTY_STANDALONE: 'true'
+      LIBERTY_NOTARY_AUTH: app-store-connect
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require exact green native run and frozen artifact (no Apple secrets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api=https://api.github.com/repos/BSM1973/Liberty-SFZ-Reborn/actions
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/49832327248" > run.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/49832327248/jobs" > jobs.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17016609185" > artifact.json
+          python3 - <<'PY'
+          import json, pathlib
+          run, jobs, artifact = [json.loads(pathlib.Path(f).read_text()) for f in ('run.json','jobs.json','artifact.json')]
+          sha = 'f4b60bc0129b9cbaacca6a4fa543c08e2b69c814'
+          assert run['id'] == 49832327248 and run['head_sha'] == sha and run['head_branch'] == 'main' and run['conclusion'] == 'success'
+          assert {j['id']: j['conclusion'] for j in jobs['jobs']} == {153543367237:'success', 153543367678:'success'}
+          assert artifact['id'] == 17016609185 and not artifact['expired'] and artifact['workflow_run']['head_sha'] == sha and artifact['workflow_run']['id'] == run['id']
+          assert artifact['digest'] == 'sha256:08d2a5a15c630c1a80b8ce4f4048b20e71942e9be840d211a6feeebceb8b178d'
+          print('Exact green two-platform source and artifact verified')
+          PY
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17016609185/zip" --output frozen-sfz.zip
+          echo '08d2a5a15c630c1a80b8ce4f4048b20e71942e9be840d211a6feeebceb8b178d  frozen-sfz.zip' | shasum -a 256 -c -
+          mkdir -p frozen-sfz incoming
+          /usr/bin/unzip -q frozen-sfz.zip -d frozen-sfz
+      - name: Verify native bundle identities, version, architecture and hashes without running plugin code
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd frozen-sfz
+          shasum -a 256 -c <<'HASHES'
+          727c940e60b2ac920169e4df7b407869c755f549c7a6a6a8b47c345a75a933b8  AU.zip
+          ddfa7ed16c862ec96f274461571e524b309e9a0c28371871f0c2005abc809e4f  VST3.zip
+          e250bc279c04f05a1498339ff914016ad197f092f689654095141a5cbf0803a4  Standalone.zip
+          HASHES
+          cd ..
+          for spec in 'AU:component:au.zip' 'VST3:vst3:vst3.zip' 'Standalone:app:app.zip'; do
+            IFS=: read -r fmt ext archive <<< "$spec"
+            dir="$RUNNER_TEMP/sfz-$fmt"
+            mkdir -p "$dir"
+            /usr/bin/ditto -x -k "frozen-sfz/$fmt.zip" "$dir"
+            bundle="$dir/$fmt/$LIBERTY_PRODUCT_NAME.$ext"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$LIBERTY_VERSION"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = 'com.libertymusicsoftware.sfzreborn'
+            exe="$bundle/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+            test -x "$exe"
+            test "$(/usr/bin/lipo -archs "$exe")" = arm64
+            /usr/bin/ditto -c -k --keepParent "$bundle" "incoming/$archive"
+            /usr/bin/unzip -tq "incoming/$archive"
+            echo "Verified $fmt ARM64 v$LIBERTY_VERSION"
+          done
+      - name: Existing Release Center Developer ID and Apple notarization
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: bash ReleaseCenter/macos/sign_notarize.sh
+      - name: Verify final installer, preserve receipt and record Apple acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          name='Liberty-SFZ-Reborn-0.9.3-macOS-ARM64-SIGNED-NOTARIZED.pkg'
+          mv release-output/LIBERTY-sfzreborn-macOS-Universal-v0.9.3-SIGNED-NOTARIZED.pkg "release-output/$name"
+          /usr/sbin/pkgutil --check-signature "release-output/$name"
+          /usr/bin/xcrun stapler validate "release-output/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "release-output/$name"
+          /usr/sbin/pkgutil --expand "release-output/$name" "$RUNNER_TEMP/sfz-final-expanded"
+          python3 - "$RUNNER_TEMP/sfz-final-expanded/PackageInfo" "$RUNNER_TEMP/liberty-notarization.json" <<'PY'
+          import json, pathlib, sys, xml.etree.ElementTree as ET
+          package = ET.parse(sys.argv[1]).getroot()
+          assert package.get('identifier') == 'com.libertymusicsoftware.sfzreborn.installer'
+          assert package.get('version') == '0.9.3' and package.get('install-location') == '/'
+          apple = json.loads(pathlib.Path(sys.argv[2]).read_text())
+          assert apple['status'] == 'Accepted'
+          pathlib.Path('release-output/RELEASE-PROVENANCE.json').write_text(json.dumps({
+              'source_commit': 'f4b60bc0129b9cbaacca6a4fa543c08e2b69c814',
+              'source_run': 49832327248, 'source_artifact': 17016609185,
+              'architecture': 'arm64', 'version': '0.9.3', 'formats': ['AU','VST3','Standalone'],
+              'apple_status': apple['status'], 'notarization_id': apple['id'],
+              'stapler_validated': True, 'gatekeeper_validated': True
+          }, indent=2)+'\n')
+          PY
+          (cd release-output && shasum -a 256 "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        id: published
+        with:
+          name: Liberty-SFZ-Reborn-0.9.3-macOS-ARM64-SIGNED-NOTARIZED
+          path: release-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.published.outputs.artifact-id }}
+          path: verified-macos
+          merge-multiple: true
+      - name: Verify actual downloaded final installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          name='Liberty-SFZ-Reborn-0.9.3-macOS-ARM64-SIGNED-NOTARIZED.pkg'
+          cmp "release-output/$name" "verified-macos/$name"
+          (cd verified-macos && shasum -a 256 -c "$name.sha256")
+          /usr/sbin/pkgutil --check-signature "verified-macos/$name"
+          /usr/bin/xcrun stapler validate "verified-macos/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "verified-macos/$name"

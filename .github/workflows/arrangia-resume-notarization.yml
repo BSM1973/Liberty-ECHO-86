@@ -1,0 +1,130 @@
+name: ARRANGIA — notarize the preserved 0.5.0 candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/arrangia-resume-notarization.yml'
+      - 'ReleaseCenter/arrangia/macos/notary_api.py'
+      - 'ReleaseCenter/arrangia/macos/test_notary_api.py'
+      - 'ReleaseCenter/arrangia/macos/resume_candidate.py'
+      - 'ReleaseCenter/arrangia/macos/test_resume_candidate.py'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  policy:
+    name: Validate preserved-candidate and authentication gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check frozen source import gates
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s ReleaseCenter/arrangia/tests -p 'test_*.py' -v
+      - name: Check packaging, recovery and private-key handling
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s ReleaseCenter/arrangia/macos -p 'test_*.py' -v
+      - name: Preserve the shared Release Center policy
+        run: PYTHONDONTWRITEBYTECODE=1 python3 ReleaseCenter/tests/test_release_center.py
+
+  notarize:
+    name: Notarize the exact signed ARRANGIA candidate without rebuilding
+    needs: policy
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       contains(github.event.head_commit.message, '[resume arrangia]'))
+    runs-on: macos-15
+    timeout-minutes: 150
+    concurrency:
+      group: liberty-arrangia-macos-0-5-0
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Download the exact retained evidence archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error \
+            --proto '=https' --proto-redir '=https' \
+            --connect-timeout 20 --max-time 180 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header "Accept: application/vnd.github+json" \
+            --header "X-GitHub-Api-Version: 2022-11-28" \
+            --output frozen-mac-evidence.zip \
+            'https://api.github.com/repos/BSM1973/Liberty-ECHO-86/actions/artifacts/16978786848/zip'
+      - name: Verify the preserved package and its source without Apple secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 ReleaseCenter/arrangia/macos/resume_candidate.py prepare
+          --artifact-zip frozen-mac-evidence.zip
+          --output prepared-arrangia
+          --evidence-dir release-evidence/macOS/resume
+      - name: Prove the Apple team, submit once, staple and verify
+        env:
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: >-
+          python3 ReleaseCenter/arrangia/macos/resume_candidate.py notarize
+          --prepared prepared-arrangia
+          --output-dir release-output
+          --evidence-dir release-evidence/macOS/resume
+      - name: Retain only the Apple-Accepted final installer
+        uses: actions/upload-artifact@v4
+        id: publishedMac
+        with:
+          name: LIBERTY-arrangia-macOS-Universal-v0.5.0-SIGNED-NOTARIZED
+          path: |
+            release-output/*SIGNED-NOTARIZED.pkg
+            release-output/*SIGNED-NOTARIZED.pkg.sha256
+            release-output/*source-manifest.json
+            release-output/ARRANGIA-macOS-provenance.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - name: Download the actual delivery artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+          artifact-ids: ${{ steps.publishedMac.outputs.artifact-id }}
+          path: verified-macos
+          merge-multiple: true
+      - name: Verify the downloaded installer, Apple ticket and hosting entitlement
+        shell: bash
+        run: |
+          set -euo pipefail
+          name='LIBERTY-arrangia-macOS-Universal-v0.5.0-SIGNED-NOTARIZED.pkg'
+          package="verified-macos/$name"
+          test -s "$package"
+          cmp "release-output/$name" "$package"
+          (cd verified-macos && shasum -a 256 -c "$name.sha256")
+          /usr/sbin/pkgutil --check-signature "$package"
+          /usr/bin/xcrun stapler validate "$package"
+          /usr/sbin/spctl --assess --type install --verbose=2 "$package"
+          expanded="$(mktemp -d "$RUNNER_TEMP/arrangia-recovered-delivery.XXXXXX")"
+          trap 'rm -rf "$expanded"' EXIT
+          /usr/sbin/pkgutil --expand-full "$package" "$expanded/payload"
+          /usr/bin/python3 ReleaseCenter/arrangia/macos/package_support.py verify-package-entitlements \
+            "$expanded/payload" > release-evidence/macOS/resume/downloaded-package-entitlements.json
+      - name: Retain provenance, Apple responses and delivery verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARRANGIA-macOS-resume-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-evidence/
+          if-no-files-found: warn
+          retention-days: 90

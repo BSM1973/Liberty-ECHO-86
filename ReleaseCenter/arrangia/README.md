@@ -166,6 +166,39 @@ Conserver le PKG candidat exact et son SHA256 ; une nouvelle signature crée des
 octets différents. Si un contrôle échoue, l’artefact candidat ne doit pas être
 présenté comme un installateur notarisé.
 
+### Reprise du paquet signé 0.5.0
+
+Le [run de packaging 49757420147](https://github.com/BSM1973/Liberty-ECHO-86/actions/runs/49757420147)
+a qualifié et livré l’EXE Windows. Sur Mac, l’installation de contrôle, la
+signature Developer ID et les contrôles du paquet ont réussi. L’ancienne
+authentification Apple ID a ensuite reçu HTTP 401 lors de la lecture de
+l’historique, **avant toute soumission**.
+
+Le workflow [ARRANGIA — notarize the preserved 0.5.0 candidate](https://github.com/BSM1973/Liberty-ECHO-86/actions/workflows/arrangia-resume-notarization.yml)
+reprend uniquement le candidat conservé dans l’artefact de preuves
+`16978786848`, issu du commit Release Center
+`f528e5f0ade2f70c425291ac1e7824f143e25c12` :
+
+- archive de preuves SHA256 : `8bacfb55483fbeae6a286c16bc93c516a4d06c2158a1c10c8bc2d0fa06e8620d` ;
+- paquet candidat SHA256 : `5ce8d35014f8ccf60bbafc3695aece364a2a3fd1b89b8a210022033075f8a54d` ;
+- paquet candidat : `LIBERTY-arrangia-macOS-Universal-v0.5.0-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg`.
+
+La préparation télécharge le ZIP REST exact et vérifie les sources qualifiées,
+la provenance du run, les empreintes, la signature et les entitlements du paquet.
+Elle n’utilise aucun secret Apple. La notarisation utilise ensuite la clé App
+Store Connect déjà configurée dans le Release Center. Elle exige que l’équipe
+de cette clé corresponde à celle de la signature et que la clé puisse relire la
+soumission ARRANGIA 0.4.0 acceptée
+`94867c05-c3dd-4af9-a663-f67a8b015e2a`, avant de consulter l’historique du nouveau
+candidat.
+
+La clé privée est temporaire, protégée et exclue des preuves. La reprise ne
+recompile pas, ne signe pas une seconde fois le paquet, ne reconstruit pas
+l’installateur Windows et ne relance pas une soumission Apple existante.
+Le groupe de concurrence est commun au premier workflow Mac. Les contrôles
+Apple Accepted, agrafage, Gatekeeper, entitlements et téléchargement réel de
+l’artefact final restent obligatoires.
+
 Cette procédure ne crée pas de release GitHub publique et n’installe rien sur un
 poste utilisateur. La qualification des binaires dans le dépôt produit et les
 tests d’installation ne remplacent pas un essai d’écoute dans chaque DAW.

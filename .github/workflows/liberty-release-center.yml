@@ -137,17 +137,17 @@ jobs:
           LIBERTY_SLUG: ${{ needs.select.outputs.slug }}
           LIBERTY_VERSION: ${{ needs.select.outputs.version }}
           LIBERTY_STANDALONE: ${{ needs.select.outputs.standalone }}
-          LIBERTY_NOTARY_AUTH: ${{ needs.select.outputs.slug == 'spectral-studio' && 'app-store-connect' || 'apple-id' }}
+          LIBERTY_NOTARY_AUTH: ${{ (needs.select.outputs.slug == 'spectral-studio' || needs.select.outputs.slug == 'vocal-studio') && 'app-store-connect' || 'apple-id' }}
           APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
           APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
           APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
-          APPLE_NOTARY_APPLE_ID: ${{ needs.select.outputs.slug != 'spectral-studio' && secrets.APPLE_NOTARY_APPLE_ID || '' }}
-          APPLE_NOTARY_APP_PASSWORD: ${{ needs.select.outputs.slug != 'spectral-studio' && secrets.APPLE_NOTARY_APP_PASSWORD || '' }}
+          APPLE_NOTARY_APPLE_ID: ${{ needs.select.outputs.slug != 'spectral-studio' && needs.select.outputs.slug != 'vocal-studio' && secrets.APPLE_NOTARY_APPLE_ID || '' }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ needs.select.outputs.slug != 'spectral-studio' && needs.select.outputs.slug != 'vocal-studio' && secrets.APPLE_NOTARY_APP_PASSWORD || '' }}
           APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
-          IOS_ASC_PRIVATE_KEY: ${{ needs.select.outputs.slug == 'spectral-studio' && secrets.IOS_ASC_PRIVATE_KEY || '' }}
-          IOS_ASC_KEY_ID: ${{ needs.select.outputs.slug == 'spectral-studio' && secrets.IOS_ASC_KEY_ID || '' }}
-          IOS_ASC_ISSUER_ID: ${{ needs.select.outputs.slug == 'spectral-studio' && secrets.IOS_ASC_ISSUER_ID || '' }}
-          IOS_TEAM_ID: ${{ needs.select.outputs.slug == 'spectral-studio' && secrets.IOS_TEAM_ID || '' }}
+          IOS_ASC_PRIVATE_KEY: ${{ (needs.select.outputs.slug == 'spectral-studio' || needs.select.outputs.slug == 'vocal-studio') && secrets.IOS_ASC_PRIVATE_KEY || '' }}
+          IOS_ASC_KEY_ID: ${{ (needs.select.outputs.slug == 'spectral-studio' || needs.select.outputs.slug == 'vocal-studio') && secrets.IOS_ASC_KEY_ID || '' }}
+          IOS_ASC_ISSUER_ID: ${{ (needs.select.outputs.slug == 'spectral-studio' || needs.select.outputs.slug == 'vocal-studio') && secrets.IOS_ASC_ISSUER_ID || '' }}
+          IOS_TEAM_ID: ${{ (needs.select.outputs.slug == 'spectral-studio' || needs.select.outputs.slug == 'vocal-studio') && secrets.IOS_TEAM_ID || '' }}
         run: bash ReleaseCenter/macos/sign_notarize.sh
       - name: Check final package and record SHA256
         shell: bash

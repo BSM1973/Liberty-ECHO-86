@@ -6,7 +6,13 @@ work=$1
 for key in APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 APPLE_P12_PASSWORD APPLE_NOTARY_TEAM_ID IOS_ASC_PRIVATE_KEY IOS_ASC_KEY_ID IOS_ASC_ISSUER_ID IOS_TEAM_ID; do
   [[ -n "${!key:-}" ]] || { echo "::error::Release Center Apple configuration missing: $key"; exit 1; }
 done
-[[ "$APPLE_NOTARY_TEAM_ID" == "$IOS_TEAM_ID" ]] || { echo "::error::Apple signing and API teams differ."; exit 1; }
+team=$(printf '%s' "$APPLE_NOTARY_TEAM_ID" | tr -d '[:space:]')
+api_team=$(printf '%s' "$IOS_TEAM_ID" | tr -d '[:space:]')
+api_key=$(printf '%s' "$IOS_ASC_KEY_ID" | tr -d '[:space:]')
+issuer=$(printf '%s' "$IOS_ASC_ISSUER_ID" | tr -d '[:space:]')
+[[ "$team" == "$api_team" && "$team" =~ ^[A-Z0-9]{10}$ && "$api_key" =~ ^[A-Z0-9]{10}$ && "$issuer" =~ ^[0-9a-fA-F-]{36}$ ]] || {
+    echo "::error::Invalid or mismatched Apple signing and API configuration."; exit 1;
+}
 pack=$(cat "$work/pack-path.txt")
 id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$work/metadata.json")
 version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$work/metadata.json")
@@ -36,7 +42,7 @@ pkg="$work/result/Liberty-SFZ-Reborn-$id-$version-macOS-SIGNED-NOTARIZED.pkg"
     --identifier "com.libertymusicsoftware.sfzreborn.library.$id" --version "$version" --ownership recommended --sign "$identity" "$pkg" > "$secret/pkgbuild.log" 2>&1 || { echo "::error::Signed library PKG creation failed."; exit 1; }
 /usr/sbin/pkgutil --check-signature "$pkg" >/dev/null
 receipt="$work/result/Apple-notarization.json"
-if ! /usr/bin/xcrun notarytool submit "$pkg" --key "$secret/AuthKey.p8" --key-id "$IOS_ASC_KEY_ID" --issuer "$IOS_ASC_ISSUER_ID" \
+if ! /usr/bin/xcrun notarytool submit "$pkg" --key "$secret/AuthKey.p8" --key-id "$api_key" --issuer "$issuer" \
     --wait --output-format json > "$receipt" 2> "$secret/notary.log"; then
     echo "::error::Apple notarization submission failed."; exit 1
 fi

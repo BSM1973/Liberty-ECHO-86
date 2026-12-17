@@ -1,0 +1,109 @@
+name: Liberty Library Studio — commercial bank delivery
+run-name: Studio ${{ inputs.tag || 'transport self-test' }}
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Temporary encrypted draft identifier
+        required: true
+        type: string
+      release_id:
+        description: Temporary draft numeric ID
+        required: true
+        type: string
+      recipient:
+        description: Ephemeral client public encryption key
+        required: true
+        type: string
+      mode:
+        type: choice
+        required: true
+        default: commercial
+        options: [commercial, mac, windows]
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sfz-bank-commercial.yml'
+      - 'ReleaseCenter/library/**'
+permissions:
+  contents: read
+jobs:
+  transport-tests:
+    if: github.event_name == 'push'
+    strategy:
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and verify encryption tool
+        run: python ReleaseCenter/library/install_age.py age-tools
+      - name: Test large-file transfer protocol and reject unsafe archives
+        run: python ReleaseCenter/library/test_transport.py age-tools
+  delivery:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+    timeout-minutes: 180
+    strategy:
+      fail-fast: true
+      matrix:
+        platform: ${{ fromJSON(inputs.mode == 'commercial' && '["mac","windows"]' || inputs.mode == 'mac' && '["mac"]' || '["windows"]') }}
+    runs-on: ${{ matrix.platform == 'mac' && 'macos-15' || 'windows-2022' }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EXCHANGE_TAG: ${{ inputs.tag }}
+      EXCHANGE_ID: ${{ inputs.release_id }}
+      CLIENT_RECIPIENT: ${{ inputs.recipient }}
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: BSM1973/Liberty-SFZ-Reborn
+          ref: 8a04d701863473b0cec3f57b36560900c9c680ea
+          path: sfz
+          persist-credentials: false
+      - name: Fetch pinned encryption tool
+        run: python ReleaseCenter/library/install_age.py age-tools
+      - name: Receive encrypted bank and verify the official publisher signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          ext=''
+          if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
+          python ReleaseCenter/library/remote.py receive --tag "$EXCHANGE_TAG" --release-id "$EXCHANGE_ID" --platform "$PLATFORM" --recipient "$CLIENT_RECIPIENT" --work "$RUNNER_TEMP/studio-bank" --source "$PWD/sfz" --age "$PWD/age-tools/age$ext" --age-keygen "$PWD/age-tools/age-keygen$ext"
+      - name: Sign, notarize and validate macOS package using Release Center
+        if: matrix.platform == 'mac'
+        env:
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: bash ReleaseCenter/library/sign-bank.sh "$RUNNER_TEMP/studio-bank"
+      - name: Build Windows x64 installer
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'studio-bank'
+          $pack = Get-Content -Raw -Encoding UTF8 (Join-Path $work 'pack-path.txt')
+          $log = Join-Path $work 'windows-compiler.log'
+          & ./sfz/packaging/library-windows.ps1 -Pack $pack -OutputDir (Join-Path $work 'result') *> $log
+          if (-not (Get-ChildItem (Join-Path $work 'result') -Filter *.exe -File)) { throw 'Windows installer compilation failed.' }
+          Write-Host 'Windows installer generated.'
+      - name: Return authenticated encrypted installers to the temporary draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          ext=''
+          if [[ "$RUNNER_OS" == Windows ]]; then ext=.exe; fi
+          python ReleaseCenter/library/remote.py send --tag "$EXCHANGE_TAG" --release-id "$EXCHANGE_ID" --platform "$PLATFORM" --recipient "$CLIENT_RECIPIENT" --work "$RUNNER_TEMP/studio-bank" --source "$PWD/sfz" --age "$PWD/age-tools/age$ext" --age-keygen "$PWD/age-tools/age-keygen$ext"

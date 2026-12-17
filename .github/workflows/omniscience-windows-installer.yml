@@ -1,0 +1,60 @@
+name: OMNISCIENCE 0.9.6 — Windows installer recovery
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/omniscience-windows-installer.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - name: Import frozen Windows binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          curl.exe --fail --location --silent --show-error --proto "=https" --proto-redir "=https" --header "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/BSM1973/Liberty-Omniscience/actions/artifacts/17026449294/zip" --output frozen.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
+          if ((Get-FileHash frozen.zip -Algorithm SHA256).Hash -ne 'b60fe78aa61361b5f662312a023903d3f6c4404571d46646e4f213f3e7b21c3b') { throw 'Artifact hash mismatch' }
+          Expand-Archive frozen.zip outer
+          Expand-Archive outer/Omniscience-Windows-x64.zip native
+          foreach ($p in @('native/Omniscience.exe','native/Omniscience.vst3/Contents/x86_64-win/Omniscience.vst3')) {
+            $v = (Get-Item $p).VersionInfo
+            if ($v.FileVersion -notmatch '^0\.9\.6(?:\.0)?$') { throw "Unexpected binary version: $p" }
+            $b = [IO.File]::ReadAllBytes((Resolve-Path $p))
+            $o = [BitConverter]::ToInt32($b,60)
+            if ([BitConverter]::ToUInt16($b,$o+4) -ne 0x8664) { throw 'Not x64' }
+          }
+      - name: Build installer only (Inno Setup)
+        shell: pwsh
+        run: |
+          @'
+          [Setup]
+          AppId=LibertyMusicSoftware.Omniscience
+          AppName=Liberty Omniscience
+          AppVersion=0.9.6
+          DefaultDirName={autopf}\Liberty Music Software\Omniscience
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          OutputDir=release-output
+          OutputBaseFilename=Liberty-Omniscience-0.9.6-Windows-x64
+          PrivilegesRequired=admin
+          [Files]
+          Source: "native\Omniscience.exe"; DestDir: "{app}"; Flags: ignoreversion
+          Source: "native\Omniscience.vst3\*"; DestDir: "{commoncf}\VST3\Omniscience.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
+          [Icons]
+          Name: "{autoprograms}\Liberty Omniscience"; Filename: "{app}\Omniscience.exe"
+          '@ | Set-Content installer.iss
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+          $p = Get-Item release-output/Liberty-Omniscience-0.9.6-Windows-x64.exe
+          (Get-FileHash $p -Algorithm SHA256).Hash | Set-Content "$($p.FullName).sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-Omniscience-0.9.6-Windows-x64
+          path: release-output/
+          if-no-files-found: error

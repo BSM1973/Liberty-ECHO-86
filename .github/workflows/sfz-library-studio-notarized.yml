@@ -1,4 +1,4 @@
-name: Liberty Library Studio 1.1.0 — notarized author application
+name: Liberty Library Studio 1.1.0 — GitHub authorization fix — notarized
 on:
   workflow_dispatch:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: liberty-library-studio-1-1-e9d225a
+  group: liberty-library-studio-1-1-80ba0f9
   cancel-in-progress: false
 jobs:
   sign:
@@ -26,8 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           api=https://api.github.com/repos/BSM1973/Liberty-SFZ-Reborn/actions
-          run=50031456543
-          sha=e9d225a5ac23d6595274216f2df643bd22476c68
+          run=50035291824
+          sha=80ba0f9e8c4f4e39134723c84d4354b900f7013c
           for i in {1..80}; do
             curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/$run" > "$RUNNER_TEMP/studio-run.json"
             status=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$RUNNER_TEMP/studio-run.json")
@@ -41,7 +41,8 @@ jobs:
           assert run["head_sha"] == sys.argv[3] and run["id"] == int(sys.argv[4]) and run["conclusion"] == "success"
           a = [a for a in artifacts["artifacts"] if a["name"] == "Liberty-Library-Studio-Mac" and not a["expired"]]
           assert len(a) == 1 and a[0]["workflow_run"]["head_sha"] == sys.argv[3]
-          assert a[0]["digest"].startswith("sha256:")
+          assert a[0]["id"] == 17106842199 and a[0]["workflow_run"]["id"] == int(sys.argv[4])
+          assert a[0]["digest"] == "sha256:e237bab514f1d47cdc280392a83dc11e99d4ddfc5961817175b6d104b360244f"
           pathlib.Path("studio-source.json").write_text(json.dumps(a[0]))
           PY
           artifact=$(python3 -c 'import json;print(json.load(open("studio-source.json"))["id"])')
@@ -110,14 +111,14 @@ jobs:
           /usr/bin/xcrun stapler validate "$app"
           /usr/sbin/spctl --assess --type execute --verbose=2 "$app"
           /usr/bin/codesign --verify --deep --strict "$app"
-          /usr/bin/ditto -c -k --norsrc --keepParent "$app" "release-output/Liberty-Library-Studio-1.1.0-macOS-ARM64-SIGNED-NOTARIZED.zip"
-          /usr/bin/unzip -tq "release-output/Liberty-Library-Studio-1.1.0-macOS-ARM64-SIGNED-NOTARIZED.zip"
+          /usr/bin/ditto -c -k --norsrc --keepParent "$app" "release-output/Liberty-Library-Studio-1.1.0-AUTHFIX-macOS-ARM64-SIGNED-NOTARIZED.zip"
+          /usr/bin/unzip -tq "release-output/Liberty-Library-Studio-1.1.0-AUTHFIX-macOS-ARM64-SIGNED-NOTARIZED.zip"
           cp studio-source.json release-output/SOURCE-PROVENANCE.json
           (cd release-output; shasum -a 256 *.zip > SHA256.txt)
       - uses: actions/upload-artifact@v4
         id: studio
         with:
-          name: Liberty-Library-Studio-1.1.0-macOS-ARM64-SIGNED-NOTARIZED
+          name: Liberty-Library-Studio-1.1.0-AUTHFIX-macOS-ARM64-SIGNED-NOTARIZED
           path: release-output/
           if-no-files-found: error
           compression-level: 0

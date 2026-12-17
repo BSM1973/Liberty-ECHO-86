@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: liberty-sfz-reborn-macos-0-9-3-f4b60bc
+  group: liberty-sfz-reborn-macos-0-9-3-d857d6a
   cancel-in-progress: false
 jobs:
   sign-notarize:
@@ -33,21 +33,21 @@ jobs:
         run: |
           set -euo pipefail
           api=https://api.github.com/repos/BSM1973/Liberty-SFZ-Reborn/actions
-          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/49832327248" > run.json
-          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/49832327248/jobs" > jobs.json
-          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17016609185" > artifact.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/50011752136" > run.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/50011752136/jobs" > jobs.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17095299707" > artifact.json
           python3 - <<'PY'
           import json, pathlib
           run, jobs, artifact = [json.loads(pathlib.Path(f).read_text()) for f in ('run.json','jobs.json','artifact.json')]
-          sha = 'f4b60bc0129b9cbaacca6a4fa543c08e2b69c814'
-          assert run['id'] == 49832327248 and run['head_sha'] == sha and run['head_branch'] == 'main' and run['conclusion'] == 'success'
-          assert {j['id']: j['conclusion'] for j in jobs['jobs']} == {153543367237:'success', 153543367678:'success'}
-          assert artifact['id'] == 17016609185 and not artifact['expired'] and artifact['workflow_run']['head_sha'] == sha and artifact['workflow_run']['id'] == run['id']
-          assert artifact['digest'] == 'sha256:08d2a5a15c630c1a80b8ce4f4048b20e71942e9be840d211a6feeebceb8b178d'
+          sha = 'd857d6addb8608e9bd375b4c5b7c7d7aeec7fc1c'
+          assert run['id'] == 50011752136 and run['head_sha'] == sha and run['head_branch'] == 'main' and run['conclusion'] == 'success'
+          assert {j['id']: j['conclusion'] for j in jobs['jobs']} == {154162837651:'success', 154162838083:'success'}
+          assert artifact['id'] == 17095299707 and not artifact['expired'] and artifact['workflow_run']['head_sha'] == sha and artifact['workflow_run']['id'] == run['id']
+          assert artifact['digest'] == 'sha256:bc0141409d2daccaebec755fd74630998320e3b9924608c41cad2b2ea95c83e1'
           print('Exact green two-platform source and artifact verified')
           PY
-          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17016609185/zip" --output frozen-sfz.zip
-          echo '08d2a5a15c630c1a80b8ce4f4048b20e71942e9be840d211a6feeebceb8b178d  frozen-sfz.zip' | shasum -a 256 -c -
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17095299707/zip" --output frozen-sfz.zip
+          echo 'bc0141409d2daccaebec755fd74630998320e3b9924608c41cad2b2ea95c83e1  frozen-sfz.zip' | shasum -a 256 -c -
           mkdir -p frozen-sfz incoming
           /usr/bin/unzip -q frozen-sfz.zip -d frozen-sfz
       - name: Verify native bundle identities, version, architecture and hashes without running plugin code
@@ -55,11 +55,8 @@ jobs:
         run: |
           set -euo pipefail
           cd frozen-sfz
-          shasum -a 256 -c <<'HASHES'
-          727c940e60b2ac920169e4df7b407869c755f549c7a6a6a8b47c345a75a933b8  AU.zip
-          ddfa7ed16c862ec96f274461571e524b309e9a0c28371871f0c2005abc809e4f  VST3.zip
-          e250bc279c04f05a1498339ff914016ad197f092f689654095141a5cbf0803a4  Standalone.zip
-          HASHES
+          # The enclosing archive is pinned by its GitHub SHA-256 above.
+          shasum -a 256 AU.zip VST3.zip Standalone.zip
           cd ..
           for spec in 'AU:component:au.zip' 'VST3:vst3:vst3.zip' 'Standalone:app:app.zip'; do
             IFS=: read -r fmt ext archive <<< "$spec"
@@ -106,8 +103,8 @@ jobs:
           apple = json.loads(pathlib.Path(sys.argv[2]).read_text())
           assert apple['status'] == 'Accepted'
           pathlib.Path('release-output/RELEASE-PROVENANCE.json').write_text(json.dumps({
-              'source_commit': 'f4b60bc0129b9cbaacca6a4fa543c08e2b69c814',
-              'source_run': 49832327248, 'source_artifact': 17016609185,
+              'source_commit': 'd857d6addb8608e9bd375b4c5b7c7d7aeec7fc1c',
+              'source_run': 50011752136, 'source_artifact': 17095299707,
               'architecture': 'arm64', 'version': '0.9.3', 'formats': ['AU','VST3','Standalone'],
               'apple_status': apple['status'], 'notarization_id': apple['id'],
               'stapler_validated': True, 'gatekeeper_validated': True

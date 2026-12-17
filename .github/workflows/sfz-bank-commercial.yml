@@ -30,6 +30,8 @@ permissions:
 jobs:
   transport-tests:
     if: github.event_name == 'push'
+    permissions:
+      contents: write
     strategy:
       matrix:
         os: [macos-15, windows-2022]
@@ -41,6 +43,8 @@ jobs:
       - name: Fetch and verify encryption tool
         run: python ReleaseCenter/library/install_age.py age-tools
       - name: Test large-file transfer protocol and reject unsafe archives
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python ReleaseCenter/library/test_transport.py age-tools
   delivery:
     if: github.event_name == 'workflow_dispatch'

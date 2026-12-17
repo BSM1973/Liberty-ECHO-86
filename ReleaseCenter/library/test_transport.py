@@ -51,3 +51,35 @@ with tempfile.TemporaryDirectory() as temp:
         raise AssertionError("Archive traversal was accepted")
     assert not (root / "outside").exists()
 print("Encrypted multi-part transport, Unicode paths, tampering and traversal tests passed.")
+
+# Verify the real GitHub draft exchange used by the app with synthetic ciphertext.
+# Never publish a release or upload a bank in this test.
+import json
+import uuid
+if os.environ.get("GH_TOKEN"):
+    tag = "studio-private-" + uuid.uuid4().hex
+    draft = json.loads(remote.gh("api", "--method", "POST", f"repos/{remote.REPO}/releases",
+        "-f", f"tag_name={tag}", "-f", "name=Studio — transport test", "-F", "draft=true"))
+    rid = str(draft["id"])
+    try:
+        assert draft["draft"] and draft["tag_name"] == tag
+        with tempfile.TemporaryDirectory() as testdir:
+            tmp = Path(testdir)
+            key = tmp / "test.key"
+            subprocess.run([keygen, "-o", key], check=True)
+            public = subprocess.check_output([keygen, "-y", key]).decode().strip()
+            original = tmp / "test.txt"
+            original.write_text("Synthetic Studio exchange test; no user data.")
+            asset = tmp / "test.age"
+            subprocess.run([age, "-r", public, "-o", asset, original], check=True)
+            remote.upload(tag, rid, [asset])
+            listing = remote.assets(tag, rid)
+            assert listing[asset.name]["uploader"]["login"] == "github-actions[bot]"
+            retrieved = tmp / "retrieved"
+            retrieved.mkdir()
+            downloaded = remote.download(tag, rid, asset.name, retrieved)
+            assert downloaded.read_bytes() == asset.read_bytes()
+    finally:
+        remote.release(tag, rid)
+        remote.gh("api", "--method", "DELETE", f"repos/{remote.REPO}/releases/{rid}")
+    print("Authenticated GitHub draft upload, bot identity, download and deletion passed.")

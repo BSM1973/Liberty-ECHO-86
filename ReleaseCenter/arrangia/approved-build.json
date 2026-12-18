@@ -3,28 +3,28 @@
   "product": "ARRANGIA",
   "version": "0.5.0",
   "source_repository": "BSM1973/Liberty-Arrangia",
-  "source_sha": "43678166c26d8c2a86f553d351943986eff2f86a",
+  "source_sha": "3560f9ec6073aac4fab545955c1c4301f76db7a9",
   "source_branch": "main",
   "source_event": "push",
   "juce_revision": "e929d107f59a7d14d826236bbe66fcc4ee46fdc8",
   "qualification_runs": {
     "native": {
-      "id": 49754477669,
+      "id": 50252448579,
       "name": "Native AU VST3 and Standalone",
       "workflow_path": ".github/workflows/native.yml"
     },
     "ui": {
-      "id": 49754477441,
+      "id": 50252448506,
       "name": "UI build and checks",
       "workflow_path": ".github/workflows/ui.yml"
     }
   },
   "artifacts": {
     "macos": {
-      "id": 16979007279,
-      "name": "ARRANGIA-macOS-universal-unsigned-development-13",
+      "id": 17208615621,
+      "name": "ARRANGIA-macOS-universal-unsigned-development-22",
       "filename": "ARRANGIA-0.5.0-macOS-universal-unsigned-development.zip",
-      "sha256": "38ae42255511822420a615d2945823b9ad9bde3899ca93641f6e0b026120f47f",
+      "sha256": "e62fcd15e8b8c811796698b46129f104d5b01b745ffde669a2bfc0104f0bdd97",
       "root_prefix": "ARRANGIA-0.5.0-macOS-universal-unsigned-development/",
       "architectures": [
         "x86_64",
@@ -33,10 +33,10 @@
       "minimum_os": "11.0"
     },
     "windows": {
-      "id": 16977339431,
-      "name": "ARRANGIA-Windows-x64-unsigned-development-13",
+      "id": 17206783865,
+      "name": "ARRANGIA-Windows-x64-unsigned-development-22",
       "filename": "ARRANGIA-0.5.0-Windows-x64-unsigned-development.zip",
-      "sha256": "6ccb126b247c2ba48f514ce1fde4222364f5f47c8dec2c0d2cf19d24d68e7257",
+      "sha256": "32e6e957d2636bad2cdde2d134bc63ea72768e6d653c7f142dc3952afd6cfead",
       "root_prefix": "",
       "architectures": [
         "x86_64"

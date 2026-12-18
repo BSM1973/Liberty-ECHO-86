@@ -232,3 +232,5 @@ jobs:
             approved/source-manifest.json
           if-no-files-found: warn
           retention-days: 90
+
+# Revalidate icon resources in the frozen release archives.

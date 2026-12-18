@@ -147,13 +147,13 @@ def qualify_sources(manifest, platform, fetch):
 def allowed_files(platform):
     files = set(NOTICES)
     if platform == "windows":
-        files.update({"ARRANGIA.exe", WINDOWS_BINARY, "ARRANGIA.vst3/Contents/Resources/moduleinfo.json"})
+        files.update({"ARRANGIA.exe", "ArrangiaPluginScanner.exe", WINDOWS_BINARY, "ARRANGIA.vst3/Contents/Resources/moduleinfo.json"})
     else:
         for bundle in MAC_BUNDLES:
             files.update(f"{bundle}/Contents/{path}" for path in
                          ("Info.plist", "PkgInfo", "MacOS/ARRANGIA", "_CodeSignature/CodeResources"))
         files.update({"ARRANGIA.vst3/Contents/Resources/moduleinfo.json",
-                      "ARRANGIA.app/Contents/Resources/RecentFilesMenuTemplate.nib"})
+                      "ARRANGIA.app/Contents/Resources/RecentFilesMenuTemplate.nib", "ARRANGIA.app/Contents/MacOS/ArrangiaPluginScanner"})
     return files
 
 
@@ -193,7 +193,7 @@ def validate_zip_members(archive, platform, expected):
             require(kind in (0, stat.S_IFREG) and relative in allowed, f"Unexpected ZIP payload: {name}")
             require(entry.file_size > 0, f"Empty required payload: {name}")
             if platform == "macos":
-                expected_mode = 0o755 if relative.endswith("/MacOS/ARRANGIA") else 0o644
+                expected_mode = 0o755 if relative.endswith(("/MacOS/ARRANGIA", "/MacOS/ArrangiaPluginScanner")) else 0o644
                 require(stat.S_IMODE(mode) == expected_mode, f"Unexpected Mac file permissions: {name}")
             files[relative] = entry
     require(set(files) == allowed, "Archive is missing a required product file or notice")
@@ -279,7 +279,7 @@ def inspect_archive(path, platform, manifest):
                 binary_checks[bundle] = inspect_mac_plist(data, bundle, manifest)
             if platform == "macos" and relative.endswith("/MacOS/ARRANGIA"):
                 inspect_macho(data)
-            if platform == "windows" and relative in ("ARRANGIA.exe", WINDOWS_BINARY):
+            if platform == "windows" and relative in ("ARRANGIA.exe", "ArrangiaPluginScanner.exe", WINDOWS_BINARY):
                 binary_checks[relative] = {"architecture": inspect_pe(data)}
         # moduleinfo.json intentionally remains byte-identical. JUCE's generated
         # VST3 metadata contains trailing commas and is not strict JSON.

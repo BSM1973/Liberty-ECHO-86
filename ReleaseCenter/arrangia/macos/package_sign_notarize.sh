@@ -41,7 +41,7 @@ case "$evidence_dir/" in "$approved_dir/"*) fail "Evidence cannot modify approve
 mkdir -p "$output_dir" "$evidence_dir"
 stem="LIBERTY-arrangia-macOS-Universal-v$version"
 secret_names=(APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64
-  APPLE_P12_PASSWORD APPLE_NOTARY_APPLE_ID APPLE_NOTARY_APP_PASSWORD APPLE_NOTARY_TEAM_ID)
+  APPLE_P12_PASSWORD APPLE_NOTARY_TEAM_ID IOS_ASC_PRIVATE_KEY IOS_ASC_KEY_ID IOS_ASC_ISSUER_ID IOS_TEAM_ID)
 for key in "${secret_names[@]}"; do
   if [[ "$mode" == sign ]]; then
     [[ -n "${!key:-}" ]] || fail "Required signing secret is missing: $key"
@@ -229,89 +229,29 @@ fi
 
 # This wrapper bounds even a stalled upload and never retries a submission.
 # Only sanitized responses leave the private temporary credential directory.
-run_notary() {
-  /usr/bin/python3 - "$script_dir" "$work_dir" "$@" <<'PY'
-import os, pathlib, subprocess, sys, tempfile
-script_dir, work_dir, operation, output, errors, seconds, *arguments = sys.argv[1:]
-sys.path.insert(0, script_dir)
-from package_support import redact_notary_text
-secrets = [os.environ.get(name, '') for name in
-           ('APPLE_NOTARY_APPLE_ID', 'APPLE_NOTARY_APP_PASSWORD', 'APPLE_P12_PASSWORD')]
-with tempfile.TemporaryDirectory(prefix='notary-private-', dir=work_dir) as temporary:
-    stdout_path, stderr_path = (pathlib.Path(temporary) / name for name in ('stdout', 'stderr'))
-    captures = [(stdout_path, pathlib.Path(output)), (stderr_path, pathlib.Path(errors))]
-    if operation == 'log':
-        raw_log = pathlib.Path(temporary) / 'notary-log.json'
-        captures.append((raw_log, pathlib.Path(arguments[1])))
-        arguments[1] = str(raw_log)
-    command = ['/usr/bin/xcrun', 'notarytool', operation, *arguments,
-               '--apple-id', os.environ['APPLE_NOTARY_APPLE_ID'],
-               '--password', os.environ['APPLE_NOTARY_APP_PASSWORD'],
-               '--team-id', os.environ['APPLE_NOTARY_TEAM_ID']]
-    try:
-        with stdout_path.open('w') as stdout, stderr_path.open('w') as stderr:
-            try:
-                result = subprocess.run(command, stdout=stdout, stderr=stderr, timeout=int(seconds))
-                sys.exit(result.returncode)
-            except subprocess.TimeoutExpired:
-                stderr.write('\nLocal deadline exceeded. Inspect the saved submission ID; do not resubmit.\n')
-                sys.exit(124)
-    finally:
-        for raw, destination in captures:
-            if raw.exists():
-                destination.write_text(redact_notary_text(raw.read_text(errors='replace'), secrets))
+# Use the existing verified App Store Connect API transport.
+submission_id="$(/usr/bin/python3 - "$script_dir" "$package" "$evidence_dir" <<'PY'
+import os, sys, json, hashlib, pathlib, datetime, shutil
+sys.path.insert(0, sys.argv[1])
+from notary_api import NotaryAPI
+package, evidence = map(pathlib.Path, sys.argv[2:])
+# Distinguish this corrected build from the previously accepted 0.5.0.
+candidate = package.with_name(package.stem + "-3560f9e.pkg")
+shutil.copyfile(package, candidate)
+digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+with NotaryAPI(expected_team_id=os.environ["APPLE_NOTARY_TEAM_ID"], proof_directory=evidence) as api:
+    api.verify_team(evidence/"api-team.json", evidence/"api-team.stderr.log")
+    api.require_history(candidate.name, evidence/"notary-history.json", evidence/"notary-history.stderr.log")
+    (evidence/"notary-submission-attempt.json").write_text(json.dumps({"candidate":candidate.name,"candidate_sha256":digest,"submit_attempts":1}))
+    response = api.run("submit", [str(candidate)], evidence/"notary-submit.json", evidence/"notary-submit.stderr.log", 300)
+    identifier = response["id"]
+    (evidence/"notary-submission-id.txt").write_text(identifier+"\n")
+    result = api.run("wait", [identifier], evidence/"notary-wait.json", evidence/"notary-wait.stderr.log", 1530)
+    if result.get("status") != "Accepted":
+        raise RuntimeError("Apple did not accept the candidate")
+    print(identifier)
 PY
-}
-wait_seconds="${ARRANGIA_NOTARY_WAIT_SECONDS:-1500}"
-[[ "$wait_seconds" =~ ^[0-9]+$ && "$wait_seconds" -ge 60 && "$wait_seconds" -le 1800 ]] ||
-  fail "ARRANGIA_NOTARY_WAIT_SECONDS must be between 60 and 1800."
-
-# Apple history survives a cancelled runner. Concurrency serializes jobs; this
-# guard also prevents fresh jobs from duplicating an unfinished/accepted upload.
-run_notary history "$evidence_dir/notary-history.json" "$evidence_dir/notary-history.stderr.log" 120 \
-  --output-format json || fail "Apple history could not be retrieved. No submission will be attempted."
-/usr/bin/python3 "$script_dir/package_support.py" notary-history "$evidence_dir/notary-history.json" \
-  "$(basename "$package")" > "$evidence_dir/notary-history-check.json" ||
-  fail "Apple history does not authorize a new submission. Inspect its saved record and existing ID."
-/usr/bin/python3 - "$package" "$evidence_dir/notary-submission-attempt.json" <<'PY'
-from datetime import datetime, timezone
-import hashlib, json, pathlib, sys
-package = pathlib.Path(sys.argv[1])
-pathlib.Path(sys.argv[2]).write_text(json.dumps({
-    'started_at': datetime.now(timezone.utc).isoformat(), 'candidate': package.name,
-    'candidate_sha256': hashlib.sha256(package.read_bytes()).hexdigest(),
-    'submit_attempts': 1, 'automatic_resubmission': False}, indent=2) + '\n')
-PY
-submit_result=0
-run_notary submit "$evidence_dir/notary-submit.json" "$evidence_dir/notary-submit.stderr.log" 300 \
-  "$package" --output-format json || submit_result=$?
-submission_id="$(/usr/bin/python3 - "$evidence_dir/notary-submit.json" "$evidence_dir/notary-submission-id.txt" <<'PY'
-import json, pathlib, sys, uuid
-try:
-    value = str(uuid.UUID(json.loads(pathlib.Path(sys.argv[1]).read_text()).get('id', '')))
-except (ValueError, TypeError):
-    sys.exit(1)
-pathlib.Path(sys.argv[2]).write_text(value + '\n')
-print(value)
-PY
-)" || fail "No submission ID returned (exit $submit_result). Inspect saved response; do not resubmit automatically."
-echo "Apple submission recorded: $submission_id"
-[[ "$submit_result" -eq 0 ]] || fail "Apple upload returned exit $submit_result; the saved submission ID must be inspected."
-
-wait_result=0
-run_notary wait "$evidence_dir/notary-wait.json" "$evidence_dir/notary-wait.stderr.log" "$((wait_seconds + 30))" \
-  "$submission_id" --timeout "${wait_seconds}s" --output-format json || wait_result=$?
-# A read-only log request is useful on rejection too; it cannot resubmit a binary.
-run_notary log "$evidence_dir/notary-log-response.json" "$evidence_dir/notary-log.stderr.log" 60 \
-  "$submission_id" "$evidence_dir/notary-log.json" --output-format json || true
-[[ "$wait_result" -eq 0 ]] || fail "Apple wait did not complete successfully (exit $wait_result). Existing submission: $submission_id."
-status="$(/usr/bin/python3 - "$evidence_dir/notary-wait.json" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1])).get('status', 'Unknown'))
-PY
-)"
-[[ "$status" == Accepted ]] || fail "Apple status is $status. No qualified installer will be produced."
-
+)" || fail "API notarization did not complete; inspect saved evidence before retrying."
 # Keep the exact pre-submission candidate as evidence. Staple a copy, then gate
 # the qualified output name on Apple's acceptance, ticket, and Gatekeeper.
 stapled="$work_dir/ARRANGIA-notarized.pkg"

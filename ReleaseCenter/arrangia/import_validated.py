@@ -157,10 +157,17 @@ def allowed_files(platform):
     return files
 
 
+def optional_icon_files(platform):
+    if platform == "macos":
+        return {f"{bundle}/Contents/Resources/AppIcon.icns" for bundle in MAC_BUNDLES}
+    return {"ARRANGIA.vst3/desktop.ini", "ARRANGIA.vst3/Plugin.ico"}
+
+
 def validate_zip_members(archive, platform, expected):
     """Check every path and object type before any extraction, including ditto."""
     prefix = expected["root_prefix"]
-    allowed = allowed_files(platform)
+    required = allowed_files(platform)
+    allowed = required | optional_icon_files(platform)
     allowed_dirs = {""}
     for path in allowed:
         allowed_dirs.update(str(p) for p in PurePosixPath(path).parents if str(p) != ".")
@@ -196,7 +203,7 @@ def validate_zip_members(archive, platform, expected):
                 expected_mode = 0o755 if relative.endswith(("/MacOS/ARRANGIA", "/MacOS/ArrangiaPluginScanner")) else 0o644
                 require(stat.S_IMODE(mode) == expected_mode, f"Unexpected Mac file permissions: {name}")
             files[relative] = entry
-    require(set(files) == allowed, "Archive is missing a required product file or notice")
+    require(required <= set(files) <= allowed, "Archive is missing a required product file or notice")
     return files
 
 

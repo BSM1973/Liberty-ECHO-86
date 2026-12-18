@@ -234,7 +234,8 @@ def verify_installed(approved):
 
 def check_notary_history(history, candidate):
     require(candidate in (f"LIBERTY-arrangia-macOS-Universal-v{VERSION}-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg",
-                          f"LIBERTY-arrangia-macOS-Universal-v{VERSION}-CANDIDATE-NOT-FOR-DISTRIBUTION-3560f9e.pkg"),
+                          f"LIBERTY-arrangia-macOS-Universal-v{VERSION}-CANDIDATE-NOT-FOR-DISTRIBUTION-3560f9e.pkg",
+                          f"LIBERTY-arrangia-macOS-Universal-v{VERSION}-CANDIDATE-NOT-FOR-DISTRIBUTION-c86b79b.pkg"),
             "Unexpected notarization candidate name")
     require(isinstance(history, dict) and isinstance(history.get("history"), list),
             "Invalid Apple submission history schema; submission is blocked")

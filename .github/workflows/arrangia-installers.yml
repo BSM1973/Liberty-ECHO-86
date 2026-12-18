@@ -71,8 +71,8 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: BSM1973/Liberty-Arrangia
-          run-id: 50252448579
-          artifact-ids: 17208615621
+          run-id: 50327066210
+          artifact-ids: 17242300585
           path: frozen-arrangia
           merge-multiple: true
       - name: Verify hashes, versions, architectures and ad-hoc signatures
@@ -176,8 +176,8 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: BSM1973/Liberty-Arrangia
-          run-id: 50252448579
-          artifact-ids: 17206783865
+          run-id: 50327066210
+          artifact-ids: 17241486790
           path: frozen-arrangia
           merge-multiple: true
       - name: Verify archive and PE identities without recompilation

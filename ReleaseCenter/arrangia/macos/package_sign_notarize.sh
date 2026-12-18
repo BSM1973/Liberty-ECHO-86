@@ -236,7 +236,7 @@ sys.path.insert(0, sys.argv[1])
 from notary_api import NotaryAPI
 package, evidence = map(pathlib.Path, sys.argv[2:])
 # Distinguish this corrected build from the previously accepted 0.5.0.
-candidate = package.with_name(package.stem + "-c86b79b.pkg")
+candidate = package.with_name(package.stem + "-144d204.pkg")
 shutil.copyfile(package, candidate)
 digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
 with NotaryAPI(expected_team_id=os.environ["APPLE_NOTARY_TEAM_ID"], proof_directory=evidence) as api:

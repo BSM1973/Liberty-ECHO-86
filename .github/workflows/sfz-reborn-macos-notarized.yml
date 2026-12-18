@@ -1,4 +1,4 @@
-name: SFZ REBORN — Liberty Release Center 0.9.3
+name: SFZ REBORN — Liberty Release Center 0.9.5
 on:
   workflow_dispatch:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: liberty-sfz-reborn-macos-0-9-3-d857d6a
+  group: liberty-sfz-reborn-macos-0-9-5-b24a6e6
   cancel-in-progress: false
 jobs:
   sign-notarize:
@@ -19,9 +19,10 @@ jobs:
     env:
       LIBERTY_PRODUCT_NAME: Liberty SFZ Reborn
       LIBERTY_SLUG: sfzreborn
-      LIBERTY_VERSION: '0.9.3'
+      LIBERTY_VERSION: '0.9.5'
       LIBERTY_STANDALONE: 'true'
       LIBERTY_NOTARY_AUTH: app-store-connect
+      LIBERTY_SFZ_CATALOGUE_REPAIR: 'true'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,21 +34,22 @@ jobs:
         run: |
           set -euo pipefail
           api=https://api.github.com/repos/BSM1973/Liberty-SFZ-Reborn/actions
-          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/50011752136" > run.json
-          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/50011752136/jobs" > jobs.json
-          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17095299707" > artifact.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/50247543020" > run.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/50247543020/jobs" > jobs.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17205210885" > artifact.json
           python3 - <<'PY'
           import json, pathlib
           run, jobs, artifact = [json.loads(pathlib.Path(f).read_text()) for f in ('run.json','jobs.json','artifact.json')]
-          sha = 'd857d6addb8608e9bd375b4c5b7c7d7aeec7fc1c'
-          assert run['id'] == 50011752136 and run['head_sha'] == sha and run['head_branch'] == 'main' and run['conclusion'] == 'success'
-          assert {j['id']: j['conclusion'] for j in jobs['jobs']} == {154162837651:'success', 154162838083:'success'}
-          assert artifact['id'] == 17095299707 and not artifact['expired'] and artifact['workflow_run']['head_sha'] == sha and artifact['workflow_run']['id'] == run['id']
-          assert artifact['digest'] == 'sha256:bc0141409d2daccaebec755fd74630998320e3b9924608c41cad2b2ea95c83e1'
+          sha = 'b24a6e69446e9879024c429a1403e168c8b9a323'
+          assert run['id'] == 50247543020 and run['head_sha'] == sha and run['head_branch'] == 'main' and run['conclusion'] == 'success'
+          assert {j['id']: j['conclusion'] for j in jobs['jobs']} == {154974691853:'success', 154974692280:'success'}
+          assert artifact['id'] == 17205210885 and not artifact['expired'] and artifact['workflow_run']['head_sha'] == sha and artifact['workflow_run']['id'] == run['id']
+          assert artifact['digest'] == 'sha256:36241f459a6e5f7aa534fa142cf8cbe7f394b39ada83d708c8b5e054544f1c9a'
+          assert all(any(s['name'] == 'Verify external-only library, offline recovery and project recall' and s['conclusion'] == 'success' for s in j['steps']) for j in jobs['jobs'])
           print('Exact green two-platform source and artifact verified')
           PY
-          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17095299707/zip" --output frozen-sfz.zip
-          echo 'bc0141409d2daccaebec755fd74630998320e3b9924608c41cad2b2ea95c83e1  frozen-sfz.zip' | shasum -a 256 -c -
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17205210885/zip" --output frozen-sfz.zip
+          echo '36241f459a6e5f7aa534fa142cf8cbe7f394b39ada83d708c8b5e054544f1c9a  frozen-sfz.zip' | shasum -a 256 -c -
           mkdir -p frozen-sfz incoming
           /usr/bin/unzip -q frozen-sfz.zip -d frozen-sfz
       - name: Verify native bundle identities, version, architecture and hashes without running plugin code
@@ -89,8 +91,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name='Liberty-SFZ-Reborn-0.9.3-macOS-ARM64-SIGNED-NOTARIZED.pkg'
-          mv release-output/LIBERTY-sfzreborn-macOS-Universal-v0.9.3-SIGNED-NOTARIZED.pkg "release-output/$name"
+          name='Liberty-SFZ-Reborn-0.9.5-macOS-ARM64-SIGNED-NOTARIZED.pkg'
+          mv release-output/LIBERTY-sfzreborn-macOS-Universal-v0.9.5-SIGNED-NOTARIZED.pkg "release-output/$name"
           /usr/sbin/pkgutil --check-signature "release-output/$name"
           /usr/bin/xcrun stapler validate "release-output/$name"
           /usr/sbin/spctl --assess --type install --verbose=2 "release-output/$name"
@@ -99,13 +101,14 @@ jobs:
           import json, pathlib, sys, xml.etree.ElementTree as ET
           package = ET.parse(sys.argv[1]).getroot()
           assert package.get('identifier') == 'com.libertymusicsoftware.sfzreborn.installer'
-          assert package.get('version') == '0.9.3' and package.get('install-location') == '/'
+          assert package.get('version') == '0.9.5' and package.get('install-location') == '/'
+          assert package.find('scripts/postinstall') is not None, 'Missing library permissions repair'
           apple = json.loads(pathlib.Path(sys.argv[2]).read_text())
           assert apple['status'] == 'Accepted'
           pathlib.Path('release-output/RELEASE-PROVENANCE.json').write_text(json.dumps({
-              'source_commit': 'd857d6addb8608e9bd375b4c5b7c7d7aeec7fc1c',
-              'source_run': 50011752136, 'source_artifact': 17095299707,
-              'architecture': 'arm64', 'version': '0.9.3', 'formats': ['AU','VST3','Standalone'],
+              'source_commit': 'b24a6e69446e9879024c429a1403e168c8b9a323',
+              'source_run': 50247543020, 'source_artifact': 17205210885,
+              'architecture': 'arm64', 'version': '0.9.5', 'formats': ['AU','VST3','Standalone'],
               'apple_status': apple['status'], 'notarization_id': apple['id'],
               'stapler_validated': True, 'gatekeeper_validated': True
           }, indent=2)+'\n')
@@ -114,7 +117,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         id: published
         with:
-          name: Liberty-SFZ-Reborn-0.9.3-macOS-ARM64-SIGNED-NOTARIZED
+          name: Liberty-SFZ-Reborn-0.9.5-macOS-ARM64-SIGNED-NOTARIZED
           path: release-output/
           if-no-files-found: error
           compression-level: 0
@@ -128,9 +131,80 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          name='Liberty-SFZ-Reborn-0.9.3-macOS-ARM64-SIGNED-NOTARIZED.pkg'
+          name='Liberty-SFZ-Reborn-0.9.5-macOS-ARM64-SIGNED-NOTARIZED.pkg'
           cmp "release-output/$name" "verified-macos/$name"
           (cd verified-macos && shasum -a 256 -c "$name.sha256")
           /usr/sbin/pkgutil --check-signature "verified-macos/$name"
           /usr/bin/xcrun stapler validate "verified-macos/$name"
           /usr/sbin/spctl --assess --type install --verbose=2 "verified-macos/$name"
+
+  windows-delivery:
+    name: Import and publish the exact verified Windows x64 installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Require exact green native run and frozen Windows installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api=https://api.github.com/repos/BSM1973/Liberty-SFZ-Reborn/actions
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/50247543020" > run.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/runs/50247543020/jobs" > jobs.json
+          curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17205670143" > artifact.json
+          python3 - <<'PY'
+          import json, pathlib
+          run, jobs, artifact = [json.loads(pathlib.Path(f).read_text()) for f in ('run.json','jobs.json','artifact.json')]
+          sha = 'b24a6e69446e9879024c429a1403e168c8b9a323'
+          assert run['id'] == 50247543020 and run['head_sha'] == sha and run['head_branch'] == 'main' and run['conclusion'] == 'success'
+          assert {j['id']: j['conclusion'] for j in jobs['jobs']} == {154974691853:'success', 154974692280:'success'}
+          win = next(j for j in jobs['jobs'] if j['id'] == 154974691853)
+          for name in ('Build and verify Windows test installer', 'Verify external-only library, offline recovery and project recall'):
+              assert any(s['name'] == name and s['conclusion'] == 'success' for s in win['steps'])
+          assert artifact['id'] == 17205670143 and not artifact['expired'] and artifact['workflow_run']['head_sha'] == sha and artifact['workflow_run']['id'] == run['id']
+          assert artifact['digest'] == 'sha256:4dff5b6d50df4cbddec3211e514bf3915721f35b2a13a5c9d9e7482e12c0dcc0'
+          PY
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/17205670143/zip" --output frozen-windows.zip
+          echo '4dff5b6d50df4cbddec3211e514bf3915721f35b2a13a5c9d9e7482e12c0dcc0  frozen-windows.zip' | sha256sum -c -
+          mkdir -p release-windows
+          python3 - <<'PY'
+          import hashlib, json, pathlib, shutil, zipfile
+          name='Liberty-SFZ-Reborn-0.9.5-Windows-x64-Setup.exe'
+          target=pathlib.Path('release-windows')/name
+          with zipfile.ZipFile('frozen-windows.zip') as archive:
+              assert archive.testzip() is None
+              matches=[f for f in archive.infolist() if not f.is_dir() and pathlib.PurePosixPath(f.filename).name == name]
+              assert len(matches)==1
+              with archive.open(matches[0]) as src, target.open('wb') as dest:
+                  shutil.copyfileobj(src,dest)
+          assert target.stat().st_size>100000 and target.open('rb').read(2)==b'MZ'
+          digest=hashlib.sha256(target.read_bytes()).hexdigest()
+          (target.parent/(name+'.sha256')).write_text(digest+'  '+name+'\n')
+          (target.parent/'RELEASE-PROVENANCE.json').write_text(json.dumps({
+              'source_commit':'b24a6e69446e9879024c429a1403e168c8b9a323',
+              'source_run':50247543020,'source_artifact':17205670143,'version':'0.9.5',
+              'architecture':'x64','formats':['VST3','Standalone'],'installer_test':'success',
+              'authenticode_signed':False,'installer_sha256':digest
+          },indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        id: publishedWindows
+        with:
+          name: Liberty-SFZ-Reborn-0.9.5-Windows-x64-Installer
+          path: release-windows/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.publishedWindows.outputs.artifact-id }}
+          path: verified-windows
+          merge-multiple: true
+      - name: Verify the actual delivered EXE checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          name='Liberty-SFZ-Reborn-0.9.5-Windows-x64-Setup.exe'
+          cmp "release-windows/$name" "verified-windows/$name"
+          (cd verified-windows && sha256sum -c "$name.sha256")

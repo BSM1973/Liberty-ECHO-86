@@ -1,0 +1,49 @@
+#!/bin/bash
+# Keep the signed, system-wide catalogue readable to everyone and allow only
+# administrators to move whole installed packs to the Trash. Never change
+# sample files, signatures, or permissions outside this product's catalogue.
+set -euo pipefail
+
+volume="${3:-/}"
+volume="${volume%/}"
+cursor="$volume"
+for part in Library "Application Support" "Liberty Music Software" "Liberty SFZ Reborn" Libraries; do
+    cursor="$cursor/$part"
+    if [[ -L "$cursor" ]]; then
+        echo "Reborn: refusing a symbolic link in the catalogue path: $cursor" >&2
+        exit 0
+    fi
+    if [[ ! -e "$cursor" ]]; then
+        /bin/mkdir -m 0755 "$cursor"
+    fi
+    if [[ ! -d "$cursor" || $(/usr/bin/stat -f '%u' "$cursor") != 0 ]]; then
+        echo "Reborn: catalogue path is not a root-owned directory: $cursor" >&2
+        exit 0
+    fi
+    mode=$(/usr/bin/stat -f '%Lp' "$cursor")
+    group=$(/usr/bin/stat -f '%Sg' "$cursor")
+    if [[ ! "$mode" =~ ^[0-7]+$ ]] || (( (8#$mode & 2) != 0 )) ||
+       { (( (8#$mode & 16) != 0 )) && [[ "$group" != admin && "$group" != wheel ]]; }; then
+        echo "Reborn: refusing a catalogue ancestor writable by non-administrators: $cursor" >&2
+        exit 0
+    fi
+done
+
+catalogue="$cursor"
+allow_admin_move() {
+    /usr/sbin/chown root:admin "$1"
+    /bin/chmod g+rwx "$1"
+}
+allow_admin_move "$catalogue"
+
+# An upgrade also repairs existing installer-owned library directories. Only
+# direct, root-owned pack roots with a manifest are touched; never recurse.
+for pack in "$catalogue"/*; do
+    [[ -d "$pack" && ! -L "$pack" ]] || continue
+    id="${pack##*/}"
+    [[ "$id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && ${#id} -le 64 ]] || continue
+    [[ -f "$pack/manifest.json" && ! -L "$pack/manifest.json" ]] || continue
+    [[ $(/usr/bin/stat -f '%u' "$pack") == 0 ]] || continue
+    allow_admin_move "$pack"
+done
+exit 0

@@ -238,6 +238,9 @@ pkg_args=(--root "$root" \
 if [[ "$LIBERTY_SLUG" == spectral-studio && "$LIBERTY_VERSION" != 0.1.1 ]]; then
   pkg_args+=(--scripts "$GITHUB_WORKSPACE/ReleaseCenter/macos/spectral-installer-scripts")
 fi
+if [[ "$LIBERTY_SLUG" == sfzreborn && "${LIBERTY_SFZ_CATALOGUE_REPAIR:-false}" == true ]]; then
+  pkg_args+=(--scripts "$GITHUB_WORKSPACE/ReleaseCenter/macos/sfz-reborn-installer-scripts")
+fi
 /usr/bin/pkgbuild "${pkg_args[@]}" "$package"
 /usr/sbin/pkgutil --check-signature "$package"
 payload="$(/usr/sbin/pkgutil --payload-files "$package")"

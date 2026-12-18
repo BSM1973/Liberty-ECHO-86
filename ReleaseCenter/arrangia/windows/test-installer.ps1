@@ -86,6 +86,7 @@ function Resolve-InstalledFile {
     if ($Relative.StartsWith('ARRANGIA.vst3/', [StringComparison]::Ordinal)) {
         return [ordered]@{ component = 'vst3'; path = Join-Path $vstDirectory $Relative.Substring('ARRANGIA.vst3/'.Length) }
     }
+    if ($Relative -ceq 'ArrangiaPluginScanner.exe') { return [ordered]@{ component = 'standalone'; path = Join-Path $appDirectory 'ArrangiaPluginScanner.exe' } }
     if ($Relative -ceq 'ARRANGIA.exe') { return [ordered]@{ component = 'standalone'; path = Join-Path $appDirectory 'ARRANGIA.exe' } }
     if ($Relative -cin @('INSTALLATION.md', 'JUCE-LICENSE.md', 'Inter-FONT-LICENSE.txt')) {
         return [ordered]@{ component = 'shared'; path = Join-Path $appDirectory ('Documentation/' + $Relative) }

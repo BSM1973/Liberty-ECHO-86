@@ -58,6 +58,7 @@ def windows_zip(extra=None, missing=None):
     with zipfile.ZipFile(stream, "w") as archive:
         payload = {
             "ARRANGIA.exe": pe_fixture(),
+            "ArrangiaPluginScanner.exe": pe_fixture(),
             "ARRANGIA.vst3/Contents/x86_64-win/ARRANGIA.vst3": pe_fixture(),
             "ARRANGIA.vst3/Contents/Resources/moduleinfo.json":
                 ('{"Name":"ARRANGIA","Version":"' + importer.load_manifest()["version"] + '",}').encode(),

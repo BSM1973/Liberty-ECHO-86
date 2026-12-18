@@ -161,6 +161,11 @@ for spec in 'au:component:Library/Audio/Plug-Ins/Components' 'vst3:vst3:Library/
     signing_options=(--force --deep --options runtime --timestamp
       --keychain "$keychain" --sign "$app_identity")
     if [[ "$kind" == standalone ]]; then
+      scanner="$root/$relative/Contents/MacOS/ArrangiaPluginScanner"
+      if [[ -f "$scanner" ]]; then
+        /usr/bin/codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$app_identity" --entitlements "$script_dir/Standalone.entitlements.plist" "$scanner"
+        /usr/bin/codesign --verify --strict "$scanner"
+      fi
       signing_options+=(--entitlements "$script_dir/Standalone.entitlements.plist")
     fi
     /usr/bin/codesign "${signing_options[@]}" "$root/$relative"

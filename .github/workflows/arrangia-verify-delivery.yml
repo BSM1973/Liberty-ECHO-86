@@ -1,0 +1,36 @@
+name: ARRANGIA — verify existing notarized delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/arrangia-verify-delivery.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-ECHO-86
+          run-id: 50338695308
+          artifact-ids: 17245568117
+          path: verified-macos
+          merge-multiple: true
+      - name: Verify existing Apple accepted package without submission
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd verified-macos
+          name=LIBERTY-arrangia-macOS-Universal-v0.5.0-SIGNED-NOTARIZED.pkg
+          shasum -a 256 -c "$name.sha256"
+          pkgutil --check-signature "$name"
+          xcrun stapler validate "$name"
+          spctl --assess --type install --verbose=2 "$name"
+          expanded="$(mktemp -d)"
+          pkgutil --expand-full "$name" "$expanded/payload"
+          python3 ../ReleaseCenter/arrangia/macos/package_support.py verify-package-entitlements "$expanded/payload"
+          find "$expanded/payload" -path '*/ARRANGIA.app/Contents/Resources/AppIcon.icns' -type f | grep .

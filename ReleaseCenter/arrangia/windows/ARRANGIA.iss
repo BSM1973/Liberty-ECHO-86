@@ -90,6 +90,7 @@ Source: "{#PrerequisiteDir}\vc_redist.x64.exe"; Flags: dontcopy
 Source: "{#PrerequisiteDir}\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "{#ApprovedDir}\ARRANGIA.vst3\*"; DestDir: "{commoncf64}\VST3\ARRANGIA.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#ApprovedDir}\ARRANGIA.exe"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
+Source: "{#ApprovedDir}\ArrangiaPluginScanner.exe"; DestDir: "{app}"; Components: standalone; Flags: ignoreversion
 Source: "{#ApprovedDir}\INSTALLATION.md"; DestDir: "{app}\Documentation"; Flags: ignoreversion
 Source: "{#ApprovedDir}\JUCE-LICENSE.md"; DestDir: "{app}\Documentation"; Flags: ignoreversion
 Source: "{#ApprovedDir}\Inter-FONT-LICENSE.txt"; DestDir: "{app}\Documentation"; Flags: ignoreversion

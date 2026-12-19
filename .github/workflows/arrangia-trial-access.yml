@@ -1,0 +1,31 @@
+name: ARRANGIA TRIAL — Release Center private-source access
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/arrangia-trial-access.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source-access:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify access to frozen private source (metadata only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=BSM1973/Liberty-Trial-Engine
+          if ! gh api "repos/$repo/actions/runs/50496109076" > "$RUNNER_TEMP/trial-run.json" 2>/dev/null; then
+            echo "::error::Release Center token cannot read private TRIAL source."
+            exit 1
+          fi
+          jq -e '.head_sha == "f01e14acf0e576d1b03d7f6194cef1208a78ce07" and .conclusion == "success"' "$RUNNER_TEMP/trial-run.json" >/dev/null
+          for id in 17313126397 17312434414; do
+            gh api "repos/$repo/actions/artifacts/$id" > "$RUNNER_TEMP/trial-artifact.json" 2>/dev/null
+            jq -e '.expired == false and .workflow_run.id == 50496109076' "$RUNNER_TEMP/trial-artifact.json" >/dev/null
+          done
+          gh api "repos/$repo/contents/integrations/arrangia/release/sign_mac.sh?ref=048fab3d6ef09bdae3e1a80354fcbda41d0ecb7c" --silent 2>/dev/null
+          echo "Private source access and frozen artifact provenance verified. No download or signing."

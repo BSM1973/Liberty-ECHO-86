@@ -1,0 +1,107 @@
+name: ARRANGIA TRIAL — encrypted Release Center delivery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/arrangia-trial-encrypted-delivery.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: arrangia-trial-v013-frozen-notarization
+  cancel-in-progress: false
+jobs:
+  delivery:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Configure authenticated encryption
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/trial/encrypted_bridge.py keygen "$RUNNER_TEMP/trial-private"
+          cat > "$RUNNER_TEMP/return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA7dV/t8Sb0Ta/ualnhDI6
+          5kv3HPu3nOOWxYnwy4jlLkbImIZUnGHtGsvPSl2RWpQmooAgkyizZo5+/h9k2WRW
+          vv4A2GJocuRRXA1xckvX7/Q+aPeeZHHnjtiAK+l3ewAINrsueX8fiLjDHl7hoIN8
+          T26ayRq6ntiVd6Zk1HbZP1uCj5ryt7eb5bw6CFQxfxlv6Y8Zx85y+w1johe27RKQ
+          TfsImEm5dcSu0D2ZIWobuh5kdJQRa+dc/xz9RYH6jhA6jlC3i4VvfO2x18TWjOFN
+          Sln7VA0CrcC1U1aMtNzK4nBjemdirHgqj14rHwNRvmy1LfLPxMCuyLbxLs6XOvoM
+          S05x+qNHrTKxAm0sVCMKeDMGyZGOb8oprTSgPw2qIAiod3zYAQI8lMZMpVCAZ4Zg
+          uhFJ8s4RlPUhHv00rxQp7Iq8iKos0p6LZHMLmHN/+YqbTwvjCz6krcVN6euFS1j1
+          7msp+l5Pj4TN9lrXHVEDzWX/HVP5n6WsHPnJ0XFcHkWZAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-receiver-public-key
+          path: ${{ runner.temp }}/trial-private/receiver.pub
+          if-no-files-found: error
+          retention-days: 1
+      - name: Receive exact frozen private artifacts (encrypted request)
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/trial/encrypted_bridge.py receive "$RUNNER_TEMP/trial-private" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - uses: actions/checkout@v4
+        with:
+          repository: BSM1973/Liberty-ECHO-86
+          ref: b7b32ad4dd7053fac5ea12331828077ca1a7979f
+          path: release-center-pinned
+          persist-credentials: false
+      - name: Verify and install exact Mac qualification source; preserve Windows bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/trial-private"
+          mkdir -p release-evidence windows-output
+          ln -s "$GITHUB_WORKSPACE/release-center-pinned" release-center
+          {
+            python integrations/arrangia/release/check_frozen.py frozen macOS
+            python integrations/arrangia/release/check_frozen.py frozen-windows Windows
+            sudo installer -pkg frozen/*.pkg -target /
+            python integrations/arrangia/physical/verify.py --root frozen --manifest frozen/NATIVE-BINARY-MANIFEST.json --platform macOS --installed
+            name=LIBERTY-ARRANGIA-TRIAL-v0.14.1-Windows-x64-QUALIFICATION-UNSIGNED.exe
+            cp frozen-windows/*.exe "windows-output/$name"
+            (cd windows-output && shasum -a 256 "$name" > "$name.sha256")
+            cp frozen-windows/NATIVE-BINARY-MANIFEST.json windows-output/SOURCE-BINARY-MANIFEST.json
+            printf '%s\n' 'Identical Windows candidate previously installed/uninstalled in Windows CI 50498486196; not Authenticode signed. Private qualification only.' > windows-output/status.txt
+          } > release-evidence/preflight.log 2>&1 || { echo "::error::Private installer qualification failed; encrypted evidence will be retained."; exit 1; }
+      - name: Sign, notarize once, staple and verify using existing Release Center credentials
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/trial-private"
+          if ! bash integrations/arrangia/release/sign_mac.sh > release-evidence/private-signing.log 2>&1; then
+            echo "::error::Private signing qualification failed; encrypted evidence will be retained."
+            exit 1
+          fi
+          echo "Mac candidate signed, Apple Accepted, stapled and Gatekeeper verified."
+      - name: Encrypt results and recovery evidence for the requesting session
+        if: always() && steps.received.outcome == 'success'
+        run: python ReleaseCenter/trial/encrypted_bridge.py pack "$RUNNER_TEMP/trial-private" "$RUNNER_TEMP/return.pub" "$RUNNER_TEMP/encrypted-delivery/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: ARRANGIA-TRIAL-encrypted-private-delivery
+          path: ${{ runner.temp }}/encrypted-delivery/result.json
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0

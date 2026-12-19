@@ -1,22 +1,26 @@
-name: ARRANGIA TRIAL — Release Center private-source access
+name: ARRANGIA TRIAL — Release Center scoped private-source access
 on:
   push:
     branches: [main]
     paths: ['.github/workflows/arrangia-trial-access.yml']
   workflow_dispatch:
-permissions:
-  contents: read
-  actions: read
+permissions: {}
 jobs:
   source-access:
     runs-on: ubuntu-24.04
     steps:
       - name: Verify access to frozen private source (metadata only)
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.LIBERTY_TRIAL_READ_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
+          # Fine-grained token: only Liberty-Trial-Engine, Actions read and Contents read.
+          # Never fall back to a public token, print credentials, or fetch unapproved inputs.
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::error::LIBERTY_TRIAL_READ_TOKEN is not configured in Release Center Actions secrets."
+            exit 1
+          fi
           repo=BSM1973/Liberty-Trial-Engine
           if ! gh api "repos/$repo/actions/runs/50496109076" > "$RUNNER_TEMP/trial-run.json" 2>/dev/null; then
             echo "::error::Release Center token cannot read private TRIAL source."

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>LIBERTY MAESTRO 1.0.0</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline>
+    <line choice="maestro-au"/>
+    <line choice="maestro-vst3"/>
+    <line choice="maestro-standalone"/>
+  </choices-outline>
+  <choice id="maestro-au" title="Audio Unit" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.maestro.AU"/></choice>
+  <choice id="maestro-vst3" title="VST3" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.maestro.VST3"/></choice>
+  <choice id="maestro-standalone" title="Application LIBERTY MAESTRO" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.maestro.Standalone"/></choice>
+  <pkg-ref id="com.libertymusicsoftware.maestro.AU" version="1.0.0.2" onConclusion="none">maestro-AU.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.maestro.VST3" version="1.0.0.2" onConclusion="none">maestro-VST3.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.maestro.Standalone" version="1.0.0.2" onConclusion="none">maestro-Standalone.pkg</pkg-ref>
+</installer-gui-script>

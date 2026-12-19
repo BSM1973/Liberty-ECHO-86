@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release maestro]'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release maestro mac r2]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -50,7 +50,7 @@ jobs:
           name: Maestro-1.0-macos-15
           path: frozen-maestro
       - run: python3 ReleaseCenter/maestro/import_candidate.py --platform macos-arm64 --input frozen-maestro --output approved
-      - name: Sign, notarize once, staple and verify macOS PKG
+      - name: Preflight install and upgrade, notarize corrected R2 only, verify PKG
         env:
           APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
           APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
@@ -68,12 +68,19 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Maestro-macOS-notarized-recovery-NOT-FOR-DISTRIBUTION
+          path: notarized-recovery/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Maestro-macOS-signing-evidence
           path: release-evidence/
           if-no-files-found: ignore
   windows:
+    if: github.event_name == 'workflow_dispatch'
     needs: source
     runs-on: windows-2022
     timeout-minutes: 30

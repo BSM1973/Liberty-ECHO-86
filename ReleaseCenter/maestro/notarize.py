@@ -8,7 +8,7 @@ from notary_api import NotaryAPI
 
 class MaestroNotaryAPI(NotaryAPI):
     def authorize_maestro(self, name, evidence):
-        if not self._team_verified or name != "LIBERTY-MAESTRO-macOS-ARM64-v1.0.0-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg":
+        if not self._team_verified or name != "LIBERTY-MAESTRO-macOS-ARM64-v1.0.0-INSTALLER-R2-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg":
             raise RuntimeError("Maestro candidate or Apple team mismatch")
         history=self.run("history",[],evidence/"history.json",evidence/"history.stderr.log",120)
         if not isinstance(history.get("history"),list):
@@ -25,8 +25,14 @@ if __name__=="__main__":
     evidence.mkdir(parents=True,exist_ok=True)
     marker=evidence/"notary-submission-attempt.json"
     if marker.exists():raise RuntimeError("Submission already attempted")
+    digest=hashlib.sha256(package.read_bytes()).hexdigest()
+    if digest=="07b405435919dfcbfdb7f4a63726b3ff2d0bce8ae7d28eca8a54e70a6bbb67ef":
+        raise RuntimeError("Prior accepted Maestro package must not be resubmitted")
     with MaestroNotaryAPI(expected_team_id=os.environ["APPLE_NOTARY_TEAM_ID"].strip(),proof_directory=evidence) as api:
         api.verify_team(evidence/"api-team.json",evidence/"api-team.stderr.log")
+        prior=api.run("info",["97da85bb-8d5f-4aae-8c72-f3ab92b9a92f"],evidence/"prior-accepted.json",evidence/"prior-accepted.stderr.log",120)
+        if prior.get("status")!="Accepted":
+            raise RuntimeError("Prior accepted Maestro notarization not verified")
         api.authorize_maestro(package.name,evidence)
         marker.write_text(json.dumps({"candidate":package.name,"sha256":hashlib.sha256(package.read_bytes()).hexdigest(),"attempts":1}))
         response=api.run("submit",[str(package)],evidence/"notary-submit.json",evidence/"notary-submit.stderr.log",300)

@@ -40,6 +40,7 @@ rm -f "$work/"*.p12
 app_identity="$(/usr/bin/security find-identity -v -p codesigning "$keychain" | awk -F '"' '/Developer ID Application/{print $2; exit}')"
 installer_identity="$(/usr/bin/security find-identity -v "$keychain" | awk -F '"' '/Developer ID Installer/{print $2; exit}')"
 [[ "$app_identity" == *"($team)" && "$installer_identity" == *"($team)" ]] || { echo "::error::Developer ID identity mismatch"; exit 1; }
+umask 022
 root="$work/payload"; mkdir -p "$root"
 for spec in 'AU:component:Library/Audio/Plug-Ins/Components' 'VST3:vst3:Library/Audio/Plug-Ins/VST3' 'Standalone:app:Applications'; do
  IFS=: read -r kind ext dest <<< "$spec"
@@ -54,40 +55,73 @@ for spec in 'AU:component:Library/Audio/Plug-Ins/Components' 'VST3:vst3:Library/
  args=(--force --options runtime --timestamp --keychain "$keychain" --sign "$app_identity")
  if [[ "$kind" == Standalone ]]; then args+=(--entitlements "$script_dir/Standalone.entitlements.plist"); fi
  /usr/bin/codesign "${args[@]}" "$path"
+ chmod -R a+rX "$path"
  /usr/bin/codesign --verify --deep --strict --verbose=2 "$path" > "$evidence/$kind-verify.log" 2>&1
  /usr/bin/codesign --display --verbose=4 "$path" > "$evidence/$kind-signature.log" 2>&1
  grep -Fq 'Authority=Developer ID Application:' "$evidence/$kind-signature.log"
  grep -Fxq "TeamIdentifier=$team" "$evidence/$kind-signature.log"
  grep -Eq 'flags=.*runtime' "$evidence/$kind-signature.log"
 done
+# Package each format separately, forbid relocation and stale-file overlays.
 find "$root" -type d -exec chmod 755 {} +
-/usr/bin/pkgbuild --analyze --root "$root" "$work/components.plist"
-/usr/bin/python3 - "$work/components.plist" <<'PY'
+mkdir -p "$work/components" "$work/roots"
+for spec in 'AU:component:Library/Audio/Plug-Ins/Components' 'VST3:vst3:Library/Audio/Plug-Ins/VST3' 'Standalone:app:Applications'; do
+ IFS=: read -r kind ext dest <<< "$spec"
+ relative="$dest/LIBERTY MAESTRO.$ext"
+ croot="$work/roots/$kind"; mkdir -p "$croot/$dest"
+ /usr/bin/ditto "$root/$relative" "$croot/$relative"
+ /usr/bin/pkgbuild --analyze --root "$croot" "$work/$kind.plist"
+ /usr/bin/python3 - "$work/$kind.plist" "$relative" <<'PYPLIST'
 import plistlib,sys
 with open(sys.argv[1],"rb") as f: data=plistlib.load(f)
-for item in data: item["BundleIsRelocatable"]=False
+assert len(data)==1 and data[0]["RootRelativeBundlePath"]==sys.argv[2],data
+data[0].update(BundleIsRelocatable=False,BundleIsVersionChecked=False,BundleOverwriteAction="upgrade")
 with open(sys.argv[1],"wb") as f: plistlib.dump(data,f)
-PY
-/usr/bin/pkgbuild --root "$root" --component-plist "$work/components.plist" --identifier com.libertymusicsoftware.maestro.install --version 1.0.0 --install-location / --ownership recommended "$work/component.pkg"
-candidate="$work/LIBERTY-MAESTRO-macOS-ARM64-v1.0.0-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
-/usr/bin/productbuild --package "$work/component.pkg" --sign "$installer_identity" --keychain "$keychain" "$candidate"
+PYPLIST
+ /usr/bin/pkgbuild --root "$croot" --component-plist "$work/$kind.plist" --identifier "com.libertymusicsoftware.maestro.$kind" --version 1.0.0.2 --install-location / --filter '^$' --ownership recommended "$work/components/maestro-$kind.pkg"
+done
+candidate="$work/LIBERTY-MAESTRO-macOS-ARM64-v1.0.0-INSTALLER-R2-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
+/usr/bin/productbuild --distribution "$script_dir/Distribution.xml" --package-path "$work/components" --sign "$installer_identity" --keychain "$keychain" "$candidate"
 /usr/sbin/pkgutil --check-signature "$candidate" > "$evidence/pkg-signature-before.log" 2>&1
 grep -Fq 'Developer ID Installer:' "$evidence/pkg-signature-before.log"
-# Existing approved Apple API, exact package, one submission only.
+# Verify every signed resource, not simply the executable, before asking Apple.
+verify_payload() {
+ local source="$1" target="$2"
+ /usr/bin/python3 "$script_dir/verify_bundle.py" "$source" "$target"
+ /usr/bin/codesign --verify --deep --strict --verbose=2 "$target"
+}
+/usr/sbin/pkgutil --expand-full "$candidate" "$work/expanded"
+for spec in 'AU:component:Library/Audio/Plug-Ins/Components' 'VST3:vst3:Library/Audio/Plug-Ins/VST3' 'Standalone:app:Applications'; do
+ IFS=: read -r kind ext dest <<< "$spec"
+ relative="$dest/LIBERTY MAESTRO.$ext"
+ verify_payload "$root/$relative" "$work/expanded/maestro-$kind.pkg/Payload/$relative" >> "$evidence/expanded-payload.log" 2>&1
+done
+# Only delete the three exact test bundles on a disposable GitHub-hosted runner.
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+destinations=('Library/Audio/Plug-Ins/Components/LIBERTY MAESTRO.component' 'Library/Audio/Plug-Ins/VST3/LIBERTY MAESTRO.vst3' 'Applications/LIBERTY MAESTRO.app')
+for dest in "${destinations[@]}"; do sudo /bin/rm -rf "/$dest"; done
+verify_installed() {
+ for dest in "${destinations[@]}"; do verify_payload "$root/$dest" "/$dest"; done
+}
+sudo /usr/sbin/installer -pkg "$candidate" -target / > "$evidence/install-clean.log" 2>&1
+verify_installed > "$evidence/installed-clean.log" 2>&1
+# Prove upgrades remove stale resources without relocating another format.
+for dest in "${destinations[@]}"; do sudo /usr/bin/touch "/$dest/Contents/maestro-stale-test"; done
+sudo /usr/sbin/installer -pkg "$candidate" -target / > "$evidence/install-upgrade.log" 2>&1
+verify_installed > "$evidence/installed-upgrade.log" 2>&1
+# New, materially corrected installer, one Apple upload; prior digest explicitly forbidden.
 python3 "$script_dir/notarize.py" "$candidate" "$evidence"
 /usr/bin/xcrun stapler staple "$candidate" > "$evidence/staple.log" 2>&1
 /usr/bin/xcrun stapler validate "$candidate" > "$evidence/staple-validate.log" 2>&1
 /usr/sbin/spctl --assess --type install --verbose=2 "$candidate" > "$evidence/gatekeeper.log" 2>&1
 /usr/sbin/pkgutil --check-signature "$candidate" > "$evidence/pkg-signature-final.log" 2>&1
-# Install in the disposable runner, then compare the actual installed executable and scanner bytes.
-sudo /usr/sbin/installer -pkg "$candidate" -target / > "$evidence/install.log" 2>&1
-for dest in 'Library/Audio/Plug-Ins/Components/LIBERTY MAESTRO.component' 'Library/Audio/Plug-Ins/VST3/LIBERTY MAESTRO.vst3' 'Applications/LIBERTY MAESTRO.app'; do
- /usr/bin/cmp "$root/$dest/Contents/MacOS/LIBERTY MAESTRO" "/$dest/Contents/MacOS/LIBERTY MAESTRO"
- /usr/bin/cmp "$root/$dest/Contents/MacOS/MaestroScanner" "/$dest/Contents/MacOS/MaestroScanner"
- /usr/bin/codesign --verify --deep --strict "/$dest"
-done
+# Preserve the exact notarized package before final checks, but NOT as a delivery artifact.
+mkdir -p "$PWD/notarized-recovery"
+cp "$candidate" "$PWD/notarized-recovery/"
+sudo /usr/sbin/installer -pkg "$candidate" -target / > "$evidence/install-final.log" 2>&1
+verify_installed > "$evidence/installed-final.log" 2>&1
 final="LIBERTY-MAESTRO-macOS-ARM64-v1.0.0-SIGNED-NOTARIZED.pkg"
 cp "$candidate" "$out/$final"
 (cd "$out" && shasum -a 256 "$final" > "$final.sha256")
 cp "$approved/source-manifest.json" "$out/source-manifest.json"
-echo "Apple Accepted, stapled, Gatekeeper and installed binaries verified."
+echo "Apple Accepted, stapled, Gatekeeper and every installed bundle resource verified."

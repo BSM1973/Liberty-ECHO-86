@@ -1,0 +1,292 @@
+name: SFZ REBORN — Liberty Release Center 0.12.0
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/sfz-reborn-v0120-commercial.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: liberty-sfz-reborn-macos-0-12-0-7b65b43
+  cancel-in-progress: false
+jobs:
+  qualify:
+    name: Wait for the exact v0.12.0 native run (no Apple secrets)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      mac_id: ${{ steps.freeze.outputs.mac_id }}
+      mac_digest: ${{ steps.freeze.outputs.mac_digest }}
+      win_id: ${{ steps.freeze.outputs.win_id }}
+      win_digest: ${{ steps.freeze.outputs.win_digest }}
+      mac_evidence_id: ${{ steps.freeze.outputs.mac_evidence_id }}
+      mac_evidence_digest: ${{ steps.freeze.outputs.mac_evidence_digest }}
+      win_evidence_id: ${{ steps.freeze.outputs.win_evidence_id }}
+      win_evidence_digest: ${{ steps.freeze.outputs.win_evidence_digest }}
+    steps:
+      - name: Require immutable source commit, success of both native jobs and frozen artifacts
+        id: freeze
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, time, urllib.request
+          run_id = 50511545432
+          sha = '7b65b43d8cdd1988a1acbef38028b78158aa83c0'
+          api = 'https://api.github.com/repos/BSM1973/Liberty-SFZ-Reborn/actions'
+          def get(path):
+              req = urllib.request.Request(api + path, headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json'})
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.load(resp)
+          for attempt in range(80):
+              run = get(f'/runs/{run_id}')
+              assert run['id'] == run_id and run['head_sha'] == sha and run['head_branch'] == 'main'
+              if run['status'] == 'completed':
+                  assert run['conclusion'] == 'success', 'Native build failed; stop before signing'
+                  break
+              print(f'Waiting for pinned native run, status={run["status"]}', flush=True)
+              time.sleep(60)
+          else:
+              raise SystemExit('Native build did not complete; no signing')
+          jobs = get(f'/runs/{run_id}/jobs?per_page=100')['jobs']
+          for platform, name in [('macOS','build (macos-15)'), ('Windows','build (windows-2022)')]:
+              job, = [j for j in jobs if j['name'] == name]
+              assert job['conclusion'] == 'success'
+              for step in ('Seal automated Gold Master candidate evidence', 'Verify external-only library, offline recovery and project recall', f'Build and verify {platform} test installer'):
+                  assert any(s['name'] == step and s['conclusion'] == 'success' for s in job['steps']), step
+          artifacts = get(f'/runs/{run_id}/artifacts?per_page=100')['artifacts']
+          wanted = {'mac':'Liberty-SFZ-Reborn-macOS','win':'Liberty-SFZ-Reborn-Installer-Windows',
+                    'mac_evidence':'Liberty-SFZ-Reborn-v0.12.0-Gold-Master-Evidence-macOS',
+                    'win_evidence':'Liberty-SFZ-Reborn-v0.12.0-Gold-Master-Evidence-Windows'}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              for key, name in wanted.items():
+                  item, = [a for a in artifacts if a['name'] == name]
+                  assert not item['expired'] and item['workflow_run']['id'] == run_id and item['workflow_run']['head_sha'] == sha
+                  digest = item['digest']
+                  assert re.fullmatch(r'sha256:[a-f0-9]{64}', digest)
+                  out.write(f"{key}_id={item['id']}\n{key}_digest={digest[7:]}\n")
+          print('Pinned exact two-platform green native build and four immutable artifacts.')
+          PY
+  sign-notarize:
+    # Never submit the same candidate a second time on a rerun. Recovery is separate.
+    if: github.run_attempt == 1
+    needs: qualify
+    name: Import frozen AU VST3 Standalone — sign, notarize and staple
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      LIBERTY_PRODUCT_NAME: Liberty SFZ Reborn
+      LIBERTY_SLUG: sfzreborn
+      LIBERTY_VERSION: '0.12.0'
+      LIBERTY_STANDALONE: 'true'
+      LIBERTY_NOTARY_AUTH: app-store-connect
+      LIBERTY_SFZ_CATALOGUE_REPAIR: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Import exact green native artifacts and qualification manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.qualify.outputs.mac_id }}
+          ARTIFACT_DIGEST: ${{ needs.qualify.outputs.mac_digest }}
+          EVIDENCE_ID: ${{ needs.qualify.outputs.mac_evidence_id }}
+          EVIDENCE_DIGEST: ${{ needs.qualify.outputs.mac_evidence_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api=https://api.github.com/repos/BSM1973/Liberty-SFZ-Reborn/actions
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/$ARTIFACT_ID/zip" --output frozen-sfz.zip
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/$EVIDENCE_ID/zip" --output evidence.zip
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, zipfile
+          for name, env in [('frozen-sfz.zip','ARTIFACT_DIGEST'),('evidence.zip','EVIDENCE_DIGEST')]:
+              expected = os.environ[env]
+              assert re.fullmatch(r'[a-f0-9]{64}', expected)
+              assert hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() == expected
+          with zipfile.ZipFile('evidence.zip') as archive:
+              manifest = json.loads(archive.read('qualification.json'))
+              assert hashlib.sha256(archive.read('ctest.xml')).hexdigest() == manifest['tests']['junit']['sha256']
+          assert manifest['source_commit'] == '7b65b43d8cdd1988a1acbef38028b78158aa83c0' and str(manifest['run_id']) == '50511545432'
+          assert manifest['version'] == '0.12.0' and manifest['platform'] == 'macOS'
+          assert manifest['automated_gate'] == 'passed' and manifest['tests']['passed'] >= 66
+          assert manifest['physical_daw'] == 'not_qualified'
+          pathlib.Path('qualification.json').write_text(json.dumps(manifest))
+          PY
+          mkdir -p frozen-sfz incoming
+          /usr/bin/unzip -q frozen-sfz.zip -d frozen-sfz
+      - name: Verify native bundle identities, version, architecture and hashes without running plugin code
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd frozen-sfz
+          # The enclosing archive is pinned by its GitHub SHA-256 above.
+          shasum -a 256 AU.zip VST3.zip Standalone.zip
+          cd ..
+          for spec in 'AU:component:au.zip' 'VST3:vst3:vst3.zip' 'Standalone:app:app.zip'; do
+            IFS=: read -r fmt ext archive <<< "$spec"
+            dir="$RUNNER_TEMP/sfz-$fmt"
+            mkdir -p "$dir"
+            /usr/bin/ditto -x -k "frozen-sfz/$fmt.zip" "$dir"
+            bundle="$dir/$fmt/$LIBERTY_PRODUCT_NAME.$ext"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$LIBERTY_VERSION"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = 'com.libertymusicsoftware.sfzreborn'
+            exe="$bundle/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+            test -x "$exe"
+            test "$(/usr/bin/lipo -archs "$exe")" = arm64
+            python3 - "$fmt" "$exe" <<'PY'
+          import hashlib, json, pathlib, sys
+          manifest = json.loads(pathlib.Path('qualification.json').read_text())
+          binary, = [b for b in manifest['binaries'] if b['format'] == sys.argv[1]]
+          assert hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest() == binary['sha256']
+          PY
+            /usr/bin/ditto -c -k --keepParent "$bundle" "incoming/$archive"
+            /usr/bin/unzip -tq "incoming/$archive"
+            echo "Verified $fmt ARM64 v$LIBERTY_VERSION"
+          done
+      - name: Existing Release Center Developer ID and Apple notarization
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: bash ReleaseCenter/macos/sign_notarize.sh
+      - name: Verify final installer, preserve receipt and record Apple acceptance
+        env:
+          ARTIFACT_ID: ${{ needs.qualify.outputs.mac_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          name='Liberty-SFZ-Reborn-0.12.0-macOS-ARM64-SIGNED-NOTARIZED.pkg'
+          mv release-output/LIBERTY-sfzreborn-macOS-Universal-v0.12.0-SIGNED-NOTARIZED.pkg "release-output/$name"
+          /usr/sbin/pkgutil --check-signature "release-output/$name"
+          /usr/bin/xcrun stapler validate "release-output/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "release-output/$name"
+          /usr/sbin/pkgutil --expand "release-output/$name" "$RUNNER_TEMP/sfz-final-expanded"
+          python3 - "$RUNNER_TEMP/sfz-final-expanded/PackageInfo" "$RUNNER_TEMP/liberty-notarization.json" <<'PY'
+          import json, os, pathlib, sys, xml.etree.ElementTree as ET
+          package = ET.parse(sys.argv[1]).getroot()
+          assert package.get('identifier') == 'com.libertymusicsoftware.sfzreborn.installer'
+          assert package.get('version') == '0.12.0' and package.get('install-location') == '/'
+          assert package.find('scripts/postinstall') is not None, 'Missing library permissions repair'
+          apple = json.loads(pathlib.Path(sys.argv[2]).read_text())
+          assert apple['status'] == 'Accepted'
+          pathlib.Path('release-output/RELEASE-PROVENANCE.json').write_text(json.dumps({
+              'source_commit': '7b65b43d8cdd1988a1acbef38028b78158aa83c0',
+              'source_run': 50511545432, 'source_artifact': int(os.environ['ARTIFACT_ID']),
+              'architecture': 'arm64', 'version': '0.12.0', 'physical_daw': 'not_qualified', 'commercial_waiver': 'user explicitly authorized', 'formats': ['AU','VST3','Standalone'],
+              'apple_status': apple['status'], 'notarization_id': apple['id'],
+              'stapler_validated': True, 'gatekeeper_validated': True
+          }, indent=2)+'\n')
+          PY
+          (cd release-output && shasum -a 256 "$name" > "$name.sha256")
+      - uses: actions/upload-artifact@v4
+        id: published
+        with:
+          name: Liberty-SFZ-Reborn-0.12.0-macOS-ARM64-SIGNED-NOTARIZED
+          path: release-output/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.published.outputs.artifact-id }}
+          path: verified-macos
+          merge-multiple: true
+      - name: Verify actual downloaded final installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          name='Liberty-SFZ-Reborn-0.12.0-macOS-ARM64-SIGNED-NOTARIZED.pkg'
+          cmp "release-output/$name" "verified-macos/$name"
+          (cd verified-macos && shasum -a 256 -c "$name.sha256")
+          /usr/sbin/pkgutil --check-signature "verified-macos/$name"
+          /usr/bin/xcrun stapler validate "verified-macos/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "verified-macos/$name"
+
+  windows-delivery:
+    needs: qualify
+    name: Import and publish the exact verified Windows x64 installer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Import exact green native artifacts and qualification manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.qualify.outputs.win_id }}
+          ARTIFACT_DIGEST: ${{ needs.qualify.outputs.win_digest }}
+          EVIDENCE_ID: ${{ needs.qualify.outputs.win_evidence_id }}
+          EVIDENCE_DIGEST: ${{ needs.qualify.outputs.win_evidence_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api=https://api.github.com/repos/BSM1973/Liberty-SFZ-Reborn/actions
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/$ARTIFACT_ID/zip" --output frozen-windows.zip
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "$api/artifacts/$EVIDENCE_ID/zip" --output evidence.zip
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, zipfile
+          for name, env in [('frozen-windows.zip','ARTIFACT_DIGEST'),('evidence.zip','EVIDENCE_DIGEST')]:
+              expected = os.environ[env]
+              assert re.fullmatch(r'[a-f0-9]{64}', expected)
+              assert hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() == expected
+          with zipfile.ZipFile('evidence.zip') as archive:
+              manifest = json.loads(archive.read('qualification.json'))
+              assert hashlib.sha256(archive.read('ctest.xml')).hexdigest() == manifest['tests']['junit']['sha256']
+          assert manifest['source_commit'] == '7b65b43d8cdd1988a1acbef38028b78158aa83c0' and str(manifest['run_id']) == '50511545432'
+          assert manifest['version'] == '0.12.0' and manifest['platform'] == 'Windows'
+          assert manifest['automated_gate'] == 'passed' and manifest['tests']['passed'] >= 65
+          assert manifest['physical_daw'] == 'not_qualified'
+          pathlib.Path('qualification.json').write_text(json.dumps(manifest))
+          PY
+          mkdir -p release-windows
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, zipfile
+          name='Liberty-SFZ-Reborn-0.12.0-Windows-x64-Setup.exe'
+          target=pathlib.Path('release-windows')/name
+          with zipfile.ZipFile('frozen-windows.zip') as archive:
+              assert archive.testzip() is None
+              matches=[f for f in archive.infolist() if not f.is_dir() and pathlib.PurePosixPath(f.filename).name == name]
+              assert len(matches)==1
+              with archive.open(matches[0]) as src, target.open('wb') as dest:
+                  shutil.copyfileobj(src,dest)
+          assert target.stat().st_size>100000 and target.open('rb').read(2)==b'MZ'
+          digest=hashlib.sha256(target.read_bytes()).hexdigest()
+          manifest = json.loads(pathlib.Path('qualification.json').read_text())
+          assert digest == manifest['installer']['sha256']
+          (target.parent/(name+'.sha256')).write_text(digest+'  '+name+'\n')
+          (target.parent/'RELEASE-PROVENANCE.json').write_text(json.dumps({
+              'source_commit':'7b65b43d8cdd1988a1acbef38028b78158aa83c0',
+              'source_run':50511545432,'source_artifact':int(os.environ['ARTIFACT_ID']),'version':'0.12.0',
+              'physical_daw':'not_qualified','commercial_waiver':'user explicitly authorized','architecture':'x64','formats':['VST3','Standalone'],'installer_test':'success',
+              'authenticode_signed':False,'installer_sha256':digest
+          },indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        id: publishedWindows
+        with:
+          name: Liberty-SFZ-Reborn-0.12.0-Windows-x64-Installer
+          path: release-windows/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.publishedWindows.outputs.artifact-id }}
+          path: verified-windows
+          merge-multiple: true
+      - name: Verify the actual delivered EXE checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          name='Liberty-SFZ-Reborn-0.12.0-Windows-x64-Setup.exe'
+          cmp "release-windows/$name" "verified-windows/$name"
+          (cd verified-windows && sha256sum -c "$name.sha256")
+

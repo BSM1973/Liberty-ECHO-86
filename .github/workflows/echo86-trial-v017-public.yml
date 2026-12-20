@@ -1,0 +1,134 @@
+name: ECHO 86 TRIAL v0.17 — approved public delivery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/echo86-trial-v017-public.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: echo86-trial-v017-public-delivery
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      TAG: echo86-trial-v0.17
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require exact green signing run and no existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50617238503" | jq -e '.conclusion=="success" and .head_sha=="6242a272e6cffff85c717a865e73d9a94bd85d75"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17362991844" | jq -e '.expired==false and .workflow_run.id==50617238503 and .digest=="sha256:996476fee0afdc487e03c375355f245f5b58d478f3bbbd3a88fdb3e2667b99ed"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$TAG" 'all(.[]; .tag_name!=$tag)' >/dev/null
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/trial/echo17_bridge.py keygen "$RUNNER_TEMP/echo17-public"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo17-public-receiver-key
+          path: ${{ runner.temp }}/echo17-public/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Recover only exact physically approved installers from encrypted signing artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17362991844/zip" > "$RUNNER_TEMP/signed-encrypted.zip"
+          python - <<'PY'
+          import sys, os, json, time, subprocess, zipfile, io, pathlib, hashlib, base64, struct
+          sys.path.insert(0,'ReleaseCenter/trial')
+          import echo17_bridge as b
+          from cryptography.hazmat.primitives import serialization
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          receiver=root/'echo17-public'
+          key=serialization.load_pem_private_key((receiver/'receiver.key').read_bytes(),None)
+          deadline=time.monotonic()+1200
+          while time.monotonic()<deadline:
+              r=subprocess.run(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/ReleaseCenter/echo17-public-exchange.json?ref=main"],capture_output=True)
+              if r.returncode==0:
+                  try:
+                      v=json.loads(base64.b64decode(json.loads(r.stdout)['content']))
+                      if v['exchange']=='echo86-trial-v017-public' and str(v['run_id'])==os.environ['GITHUB_RUN_ID']: break
+                  except (KeyError,ValueError): pass
+              time.sleep(5)
+          else: raise SystemExit('Encrypted authorization envelope not received')
+          obj=json.loads(b.decrypt(key,v['envelope']))
+          assert obj['exchange']=='echo86-trial-v017-public' and str(obj['run_id'])==os.environ['GITHUB_RUN_ID']
+          assert obj['signed_run']==50617238503 and obj['physical_mac'] is True and obj['physical_windows'] is True
+          (receiver/'receiver.key').unlink()
+          original_key=serialization.load_pem_private_key(b.un64(obj['return_key']),None)
+          raw=(root/'signed-encrypted.zip').read_bytes()
+          assert b.sha(raw)=='996476fee0afdc487e03c375355f245f5b58d478f3bbbd3a88fdb3e2667b99ed'
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert z.namelist()==['result.json']
+              inner=b.decrypt(original_key,json.loads(z.read('result.json')))
+          mac='LIBERTY-ECHO-86-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg'
+          win='LIBERTY-ECHO-86-TRIAL-14-jours-Windows-x64-UNSIGNED.exe'
+          with zipfile.ZipFile(io.BytesIO(inner)) as z:
+              mb=z.read('release-output/'+mac)
+              wb=z.read('windows/'+b.SPECS['windows'][1])
+              apple=json.loads(z.read('release-evidence/apple.json'))
+              assert apple['status']=='Accepted' and apple['id']=='5bb3564c-71ea-4d05-b304-ec3b3e2c3586'
+              source=json.loads(z.read('release-evidence/source.json'))
+              assert source['source_run']==50615387440 and source['source_sha']==b.SOURCE_SHA and source['edition']=='TRIAL'
+              assert z.read('release-output/'+mac+'.sha256').decode().split()==[b.sha(mb),mac]
+              log=z.read('release-evidence/signing.log').decode(errors='replace')
+              assert 'source=Notarized Developer ID' in log and 'SIGNED, NOTARIZED and STAPLED installer verified' in log
+          assert b.sha(mb)=='71df1eaf633e540622ce60f35d454873d24d3da29c65f3b08dc7698eb25505ad' and mb[:4]==b'xar!'
+          assert b.sha(wb)=='ba6fc4acadea3313660673ddd73c7314795c512a949c8f690ff3ebad9b48942a' and wb[:2]==b'MZ'
+          assert source['files']['windows']['sha256']==b.sha(wb)
+          pe=struct.unpack_from('<I',wb,60)[0]
+          assert wb[pe:pe+4]==b'PE\x00\x00'
+          magic=struct.unpack_from('<H',wb,pe+24)[0]
+          assert magic in (0x10b,0x20b)
+          assert struct.unpack_from('<II',wb,pe+24+(96 if magic==0x10b else 112)+8*4)==(0,0)
+          out=pathlib.Path('release-trial-only'); out.mkdir()
+          (out/mac).write_bytes(mb); (out/win).write_bytes(wb)
+          print('Exact Apple Accepted PKG and physically approved unsigned Windows EXE verified. No new notarization.')
+          PY
+      - name: Create draft release of only the two verified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.txt" <<'EOF'
+          LIBERTY ECHO 86 — essai gratuit 14 jours, base v0.1.0.
+          
+          Mac Apple Silicon (ARM64) : AU, VST3, Standalone. Signé Developer ID, notarisé Apple. Essai physique Mac confirmé par Didier.
+          
+          Windows x64 : VST3, Standalone. Installation et tests automatisés validés ; installateur non signé Authenticode, avertissement SmartScreen possible. Essai physique Windows x64, Standalone et VST3, confirmé par Didier.
+          
+          Édition TRIAL uniquement. Ne pas installer en parallèle de FULL : identifiants et emplacements identiques. Désinstaller FULL avant essai ; conserver les projets et presets personnels. À expiration, la synthèse de l’édition TRIAL est désactivée.
+          EOF
+          gh release create "$TAG" release-trial-only/*.pkg release-trial-only/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title "LIBERTY ECHO 86 — Essai gratuit 14 jours" --notes-file "$RUNNER_TEMP/notes.txt"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and (.assets|length)==2' >/dev/null
+          mkdir draft-download
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir draft-download --pattern '*.pkg' --pattern '*.exe'
+          for path in release-trial-only/*; do cmp "$path" "draft-download/$(basename "$path")"; done
+      - name: Publish and independently verify anonymous full downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url | jq -e '(.isDraft|not) and (.assets|length)==2' >/dev/null
+          mkdir anonymous-download
+          for path in release-trial-only/*; do
+            name="$(basename "$path")"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
+            curl --fail --location --silent --show-error --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' -H 'Authorization:' "$url" -o "anonymous-download/$name"
+            cmp "$path" "anonymous-download/$name"
+            printf 'Verified anonymous download: %s\n' "$url"
+          done
+          echo "Public TRIAL downloads verified bit-for-bit; no FULL or private source delivered."

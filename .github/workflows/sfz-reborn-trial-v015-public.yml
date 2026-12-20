@@ -1,0 +1,133 @@
+name: SFZ REBORN TRIAL v0.15 — approved public delivery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sfz-reborn-trial-v015-public.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: sfz-trial-015-public-delivery
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      TAG: sfz-reborn-trial-v0.15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require exact green signing run and no existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50600316780" | jq -e '.conclusion=="success" and .head_sha=="572c3c57bb0a40b0aca894e763320f63e1843b89"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17355392756" | jq -e '.expired==false and .workflow_run.id==50600316780 and .digest=="sha256:ec6407fe26111490be3fab42c253dccf6cd2dd2c4fb9c7effcb10d66e29f8223"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$TAG" 'all(.[]; .tag_name!=$tag)' >/dev/null
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/trial/sfz_bridge.py keygen "$RUNNER_TEMP/sfz-publish"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sfz-trial-public-delivery-receiver-key
+          path: ${{ runner.temp }}/sfz-publish/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Import exact approved installer bytes from encrypted qualification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --proto '=https' --proto-redir '=https' --header "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/17355392756/zip" --output "$RUNNER_TEMP/sfz-encrypted.zip"
+          python - <<'PY'
+          import sys, os, json, time, subprocess, zipfile, io, pathlib, hashlib, base64
+          sys.path.insert(0,'ReleaseCenter/trial')
+          import sfz_bridge as b
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          receiver=root/'sfz-publish'
+          key=serialization.load_pem_private_key((receiver/'receiver.key').read_bytes(),None)
+          raw=(root/'sfz-encrypted.zip').read_bytes()
+          assert b.sha(raw)=='ec6407fe26111490be3fab42c253dccf6cd2dd2c4fb9c7effcb10d66e29f8223'
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert z.namelist()==['result.json']
+              e=json.loads(z.read('result.json'))
+          deadline=time.monotonic()+1200
+          while time.monotonic()<deadline:
+              r=subprocess.run(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/ReleaseCenter/sfz-trial-public-exchange.json?ref=main"],capture_output=True)
+              if r.returncode==0:
+                  try:
+                      v=json.loads(base64.b64decode(json.loads(r.stdout)['content']))
+                      if v['exchange']=='sfz-trial-v015-public' and str(v['run_id'])==os.environ['GITHUB_RUN_ID']:
+                          break
+                  except (KeyError,ValueError): pass
+              time.sleep(5)
+          else: raise SystemExit('Encrypted authorization envelope not received')
+          k=key.decrypt(b.un64(v['wrapped_key']),b.oaep())
+          decrypted=AESGCM(k).decrypt(b.un64(e['nonce']),b.un64(e['ciphertext']),b.AAD)
+          (receiver/'receiver.key').unlink()
+          out=pathlib.Path('release-trial-only'); out.mkdir()
+          mac='LIBERTY-SFZ-REBORN-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg'
+          win='LIBERTY-SFZ-REBORN-TRIAL-0.12.0-Windows-x64-QUALIFICATION-UNSIGNED.exe'
+          with zipfile.ZipFile(io.BytesIO(decrypted)) as z:
+              assert json.loads(z.read('release-evidence/apple.json'))['status']=='Accepted'
+              status=json.loads(z.read('windows/status.json'))
+              assert status['authenticode']=='unsigned' and status['source_run']==50596118348
+              mb=z.read('release-output/'+mac)
+              wb=z.read('windows/'+win)
+              assert b.sha(mb)=='921ace81e00bd4a88850c37897add0ba97c4e37814d75733abf74f6551149dd4'
+              assert b.sha(wb)=='b058777d436ab02375d12bd204d7b9bb12747d4e8b44e39a00e8e821a979c4d1'
+              assert status['sha256']==b.sha(wb)
+              (out/mac).write_bytes(mb)
+              (out/'LIBERTY-SFZ-REBORN-TRIAL-14-jours-Windows-x64-UNSIGNED.exe').write_bytes(wb)
+          print('Two exact approved TRIAL installers verified; no other contents exported.')
+          PY
+      - name: Revalidate Mac signature and Apple ticket without new submission
+        run: |
+          set -euo pipefail
+          /usr/sbin/pkgutil --check-signature release-trial-only/*.pkg
+          /usr/bin/xcrun stapler validate release-trial-only/*.pkg
+          /usr/sbin/spctl --assess --type install --verbose=2 release-trial-only/*.pkg
+      - name: Create draft release of only the two verified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.txt" <<'EOF'
+          LIBERTY SFZ REBORN — essai gratuit 14 jours, base v0.12.0.
+          
+          Mac Apple Silicon (ARM64) : AU, VST3, Standalone. Signé Developer ID, notarisé Apple. Essai physique Mac confirmé par Didier.
+          
+          Windows x64 : VST3, Standalone. Installation et tests automatisés validés ; installateur non signé Authenticode, avertissement SmartScreen possible. Qualification physique Windows/DAW non confirmée.
+          
+          Édition TRIAL uniquement. Ne pas installer en parallèle de FULL : identifiants et emplacements identiques. Désinstaller FULL avant essai ; conserver les banques et presets personnels. À expiration, le TRIAL cesse de fonctionner.
+          EOF
+          gh release create "$TAG" release-trial-only/*.pkg release-trial-only/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title "LIBERTY SFZ REBORN — Essai gratuit 14 jours" --notes-file "$RUNNER_TEMP/notes.txt"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and (.assets|length)==2' >/dev/null
+          mkdir draft-download
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir draft-download --pattern '*.pkg' --pattern '*.exe'
+          for path in release-trial-only/*; do cmp "$path" "draft-download/$(basename "$path")"; done
+      - name: Publish and independently verify anonymous full downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url | jq -e '(.isDraft|not) and (.assets|length)==2' >/dev/null
+          mkdir anonymous-download
+          for path in release-trial-only/*; do
+            name="$(basename "$path")"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
+            curl --fail --location --silent --show-error --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' -H 'Authorization:' "$url" -o "anonymous-download/$name"
+            cmp "$path" "anonymous-download/$name"
+            printf 'Verified anonymous download: %s\n' "$url"
+          done
+          echo "Public TRIAL downloads verified bit-for-bit; no FULL or private source delivered."

@@ -1,0 +1,122 @@
+name: SFZ REBORN TRIAL v0.15 — secure Release Center qualification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/sfz-reborn-trial-v015-sign.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: sfz-trial-015-source-50596118348
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      LIBERTY_PRODUCT_NAME: Liberty SFZ Reborn
+      LIBERTY_SLUG: sfzreborn
+      LIBERTY_VERSION: '0.12.0'
+      LIBERTY_STANDALONE: 'true'
+      LIBERTY_NOTARY_AUTH: app-store-connect
+      LIBERTY_SFZ_CATALOGUE_REPAIR: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run receiver (no secrets)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/trial/sfz_bridge.py keygen "$RUNNER_TEMP/sfz-frozen"
+          cat > "$RUNNER_TEMP/sfz-return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAp5lMesynhpIP5LHi1TlZ
+          3h6rt2md+Za5tvIhQmpHW2LOj3mmjFWJsRnKbJyZjxigo2x+SgcTmGNovyDFsbj9
+          IX6Nga2luY1Ouq1FxYbMtxGAgbtOjRwlLVPEq0d7x+tfhuRKOH9AlKNjuqoOGXcG
+          jN8st2VvQkrTV6I2ubia+uk02cMDov+7iyYoVF5ZuXqCrr0TI6yjlVZbuBLaFbB1
+          mx0Iuf/RbbRRcsa+t9nHZQk0G3898w9jPXv+oDO/krj6qkjpkhJwGlhXjp/cZzw3
+          7kz3t2TKodVwGJ17gGgCGavuJb24xL4KMDY0TxxbtzMBMRcPpHkTD/6R6PUN3NCO
+          FM1+7Bq0aYKoMEOxkdH7JV5ChMu7MJ37jOIzWcD4hMESkZF1wznqbwFB3dTOrOBB
+          8JEy+DAN5aTd1ZDJ77UaYL7YLACWOORvtaafneHIFc/3MCQ3M1S0b8hDa0SmzTza
+          xihXhCM760Sx9LNavqxoHLEMiKiA2D3tB28o2q6UcGB3AgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sfz-trial-receiver-public-key
+          path: ${{ runner.temp }}/sfz-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact CI qualified artifact ZIPs via encrypted transfer
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/trial/sfz_bridge.py receive "$RUNNER_TEMP/sfz-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Extract exact Mac payload for signing without recompilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/sfz-frozen"
+          mkdir -p incoming "$root/release-evidence"
+          /usr/sbin/pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/sfz-expanded"
+          payload="$RUNNER_TEMP/sfz-expanded/Payload"
+          test -d "$payload"
+          for spec in 'Library/Audio/Plug-Ins/Components:component:au.zip' 'Library/Audio/Plug-Ins/VST3:vst3:vst3.zip' 'Applications:app:app.zip'; do
+            IFS=: read -r dir ext archive <<< "$spec"
+            bundle="$payload/$dir/$LIBERTY_PRODUCT_NAME.$ext"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$LIBERTY_VERSION"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.sfzreborn
+            bin="$bundle/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+            test "$(/usr/bin/lipo -archs "$bin")" = arm64
+            /usr/bin/ditto -c -k --keepParent "$bundle" "incoming/$archive"
+          done
+          # Original catalogue repair is identical to the existing audited Release Center implementation.
+          cmp "$RUNNER_TEMP/sfz-expanded/Scripts/postinstall" ReleaseCenter/macos/sfz-reborn-installer-scripts/postinstall
+      - name: Sign, notarize once and staple using existing Release Center credentials
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/sfz-frozen"
+          if ! bash ReleaseCenter/macos/sign_notarize.sh > "$root/release-evidence/signing.log" 2>&1; then
+            echo "::error::Signing or notarization failed; retain encrypted evidence only."
+            exit 1
+          fi
+          name=LIBERTY-SFZ-REBORN-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg
+          mkdir -p "$root/release-output"
+          mv release-output/LIBERTY-sfzreborn-macOS-Universal-v0.12.0-SIGNED-NOTARIZED.pkg "$root/release-output/$name"
+          /usr/sbin/pkgutil --check-signature "$root/release-output/$name"
+          /usr/bin/xcrun stapler validate "$root/release-output/$name"
+          /usr/sbin/spctl --assess --type install --verbose=2 "$root/release-output/$name"
+          python -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"]=="Accepted"' "$RUNNER_TEMP/liberty-notarization.json"
+          cp "$RUNNER_TEMP/liberty-notarization.json" "$root/release-evidence/apple.json"
+          (cd "$root/release-output" && shasum -a 256 "$name" > "$name.sha256")
+          echo "Apple Accepted, stapler and Gatekeeper verified. Physical host tests remain pending."
+      - name: Preserve encrypted qualification delivery (including Windows exact bytes)
+        if: always() && steps.received.outcome == 'success'
+        run: python ReleaseCenter/trial/sfz_bridge.py pack "$RUNNER_TEMP/sfz-frozen" "$RUNNER_TEMP/sfz-return.pub" "$RUNNER_TEMP/encrypted-sfz/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: SFZ-TRIAL-encrypted-qualification-delivery
+          path: ${{ runner.temp }}/encrypted-sfz/result.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      # No public release before physical validation, no source changes, no rerun submission.

@@ -1,0 +1,113 @@
+name: MAESTRO v1.0.2 — Release Center installers
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/maestro-102-installers.yml'
+      - 'ReleaseCenter/maestro102/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: maestro-1-0-2-release-center
+  cancel-in-progress: false
+jobs:
+  source:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release maestro 102]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Require exact green source CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 100); do
+            run=$(gh api repos/BSM1973/Liberty-Maestro/actions/runs/50599510810)
+            test "$(jq -r .head_sha <<< "$run")" = 7cfafd0f14fe288a6c19975d22dd1b605022bbf7
+            if test "$(jq -r .status <<< "$run")" = completed; then
+              test "$(jq -r .conclusion <<< "$run")" = success
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
+  macos:
+    needs: source
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-Maestro
+          run-id: 50599510810
+          name: Maestro-1.0.2-macos-15
+          path: frozen-maestro
+      - run: python3 ReleaseCenter/maestro102/import_candidate.py --platform macos-arm64 --input frozen-maestro --output approved
+      - name: Preflight install and upgrade, notarize v1.0.2 only, verify PKG
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: bash ReleaseCenter/maestro102/package_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MAESTRO-macOS-ARM64-v1.0.2-SIGNED-NOTARIZED
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Maestro-macOS-notarized-recovery-NOT-FOR-DISTRIBUTION
+          path: notarized-recovery/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Maestro-macOS-signing-evidence
+          path: release-evidence/
+          if-no-files-found: ignore
+  windows:
+    needs: source
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-Maestro
+          run-id: 50599510810
+          name: Maestro-1.0.2-windows-2022
+          path: frozen-maestro
+      - run: python ReleaseCenter/maestro102/import_candidate.py --platform windows-x64 --input frozen-maestro --output approved
+      - name: Create and test Windows installer
+        shell: pwsh
+        run: ./ReleaseCenter/maestro102/package_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-MAESTRO-Windows-x64-v1.0.2-UNSIGNED
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Maestro-Windows-installation-evidence
+          path: release-evidence/
+          if-no-files-found: ignore
+

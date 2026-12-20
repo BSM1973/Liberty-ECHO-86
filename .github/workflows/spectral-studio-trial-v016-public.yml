@@ -1,0 +1,141 @@
+name: SPECTRAL STUDIO TRIAL v0.16 — approved public delivery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/spectral-studio-trial-v016-public.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: spectral-trial-016-public-delivery
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      TAG: spectral-studio-trial-v0.16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require exact green signing run and no existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/50605837122" | jq -e '.conclusion=="success" and .head_sha=="8032ded6b962ef746e11a26780fecc9e28d554ca"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17358061235" | jq -e '.expired==false and .workflow_run.id==50605837122 and .digest=="sha256:f9cb8585d3cde56359654e090fd94c91f82b47936e1a2aad3efe670ee312f484"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -e --arg tag "$TAG" 'all(.[]; .tag_name!=$tag)' >/dev/null
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/trial/spectral_bridge.py keygen "$RUNNER_TEMP/spectral-publish"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spectral-trial-public-delivery-receiver-key
+          path: ${{ runner.temp }}/spectral-publish/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Import exact approved TRIAL installers via encrypted one-run transport
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys, os, json, time, subprocess, zipfile, io, pathlib, hashlib, base64, urllib.request, urllib.parse, struct, re
+          sys.path.insert(0,'ReleaseCenter/trial')
+          import spectral_bridge as b
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          receiver=root/'spectral-publish'
+          key=serialization.load_pem_private_key((receiver/'receiver.key').read_bytes(),None)
+          deadline=time.monotonic()+1200
+          while time.monotonic()<deadline:
+              r=subprocess.run(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/contents/ReleaseCenter/spectral-trial-public-exchange.json?ref=main"],capture_output=True)
+              if r.returncode==0:
+                  try:
+                      v=json.loads(base64.b64decode(json.loads(r.stdout)['content']))
+                      if v['exchange']=='spectral-trial-v016-public' and str(v['run_id'])==os.environ['GITHUB_RUN_ID']: break
+                  except (KeyError,ValueError): pass
+              time.sleep(5)
+          else: raise SystemExit('Encrypted authorization envelope not received')
+          obj=json.loads(b.decrypt(key,v['envelope']))
+          assert obj['exchange']=='spectral-trial-v016-public' and str(obj['run_id'])==os.environ['GITHUB_RUN_ID']
+          (receiver/'receiver.key').unlink()
+          assert len(obj['chunks'])==22
+          ciphertext=bytearray()
+          for sha in obj['chunks']:
+              assert re.fullmatch('[a-f0-9]{40}',sha)
+              data=json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/git/blobs/{sha}"]))
+              chunk=base64.b64decode(data['content'])
+              assert hashlib.sha1(f'blob {len(chunk)}\0'.encode()+chunk).hexdigest()==sha
+              ciphertext.extend(chunk)
+          mb=AESGCM(b.un64(obj['mac_key'])).decrypt(b.un64(obj['mac_nonce']),bytes(ciphertext),b'spectral-trial-v016-public-mac')
+          assert b.sha(mb)=='c9b641f2691cdac80940a66b33078115c1f7de674689f4509e974eee0cbdbf8b'
+          assert mb[:4]==b'xar!'
+          u=urllib.parse.urlsplit(obj['win_url'])
+          assert u.scheme=='https' and u.hostname.endswith('.oaiusercontent.com') and not u.username and not u.password
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**kw): return None
+          with urllib.request.build_opener(NoRedirect).open(obj['win_url'],timeout=180) as rr: raw=rr.read(100*1024*1024)
+          assert b.sha(raw)=='607f44d0dcb1d6b470e16d0ed37ed7e4a5c8bda84687c506a8dbdaf0d44835bc'
+          name='LIBERTY-SPECTRAL-STUDIO-TRIAL-0.1.3-Windows-x64-QUALIFICATION-UNSIGNED.exe'
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert sorted(z.namelist())==sorted([name,'SHA256SUMS.txt'])
+              wb=z.read(name)
+              assert z.read('SHA256SUMS.txt').decode('utf-8-sig').split()==[b.sha(wb),name]
+          assert b.sha(wb)=='1b58d562841bed8894df336e8f40e647b6d177c4d3f9d2f3d25717c0ff38dd1f'
+          assert wb[:2]==b'MZ'; pe=struct.unpack_from('<I',wb,60)[0]; assert wb[pe:pe+4]==b'PE\x00\x00'
+          magic=struct.unpack_from('<H',wb,pe+24)[0]; assert magic in (0x10b,0x20b)
+          assert struct.unpack_from('<II',wb,pe+24+(96 if magic==0x10b else 112)+8*4)==(0,0)
+          out=pathlib.Path('release-trial-only'); out.mkdir()
+          (out/'LIBERTY-SPECTRAL-STUDIO-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg').write_bytes(mb)
+          (out/'LIBERTY-SPECTRAL-STUDIO-TRIAL-14-jours-Windows-x64-UNSIGNED.exe').write_bytes(wb)
+          print('Two exact approved TRIAL installer hashes verified; no other contents exported.')
+          PY
+      - name: Revalidate Mac signature and Apple ticket without new submission
+        run: |
+          set -euo pipefail
+          /usr/sbin/pkgutil --check-signature release-trial-only/*.pkg
+          /usr/bin/xcrun stapler validate release-trial-only/*.pkg
+          /usr/sbin/spctl --assess --type install --verbose=2 release-trial-only/*.pkg
+      - name: Create draft release of only the two verified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.txt" <<'EOF'
+          LIBERTY SPECTRAL STUDIO — essai gratuit 14 jours, base v0.1.3.
+          
+          Mac Apple Silicon (ARM64) : AU, VST3, Standalone. Signé Developer ID, notarisé Apple. Essai physique Mac confirmé par Didier.
+          
+          Windows x64 : VST3, Standalone. Installation et tests automatisés validés ; installateur non signé Authenticode, avertissement SmartScreen possible. Essai physique Windows x64, Standalone et VST3, confirmé par Didier.
+          
+          Édition TRIAL uniquement. Ne pas installer en parallèle de FULL : identifiants et emplacements identiques. Désinstaller FULL avant essai ; conserver les projets et presets personnels. À expiration, les traitements sont désactivés et le signal sec reste disponible dans le DAW.
+          EOF
+          gh release create "$TAG" release-trial-only/*.pkg release-trial-only/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title "LIBERTY SPECTRAL STUDIO — Essai gratuit 14 jours" --notes-file "$RUNNER_TEMP/notes.txt"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and (.assets|length)==2' >/dev/null
+          mkdir draft-download
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir draft-download --pattern '*.pkg' --pattern '*.exe'
+          for path in release-trial-only/*; do cmp "$path" "draft-download/$(basename "$path")"; done
+      - name: Publish and independently verify anonymous full downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url | jq -e '(.isDraft|not) and (.assets|length)==2' >/dev/null
+          mkdir anonymous-download
+          for path in release-trial-only/*; do
+            name="$(basename "$path")"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
+            curl --fail --location --silent --show-error --retry 5 --retry-all-errors --proto '=https' --proto-redir '=https' -H 'Authorization:' "$url" -o "anonymous-download/$name"
+            cmp "$path" "anonymous-download/$name"
+            printf 'Verified anonymous download: %s\n' "$url"
+          done
+          echo "Public TRIAL downloads verified bit-for-bit; no FULL or private source delivered."

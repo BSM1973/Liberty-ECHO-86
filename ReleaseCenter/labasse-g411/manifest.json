@@ -1,0 +1,21 @@
+{
+  "macos-arm64": {
+    "AU/LA BASSE.component/Contents/MacOS/LA BASSE": "fc5d90f658fa14b00e75a0414eee045b56fae61f81744bd27c1dd6147c7e425e",
+    "Standalone/LA BASSE.app/Contents/Info.plist": "d164ac297523675d793b554fa49c598524394a264676798ead5580e4e89cc1c4",
+    "AU/LA BASSE.component/Contents/PkgInfo": "d06a80ba92de0833d0ed03de1b02b7c8913f126d9e8c8931b190765dd5d83b11",
+    "AU/LA BASSE.component/Contents/Info.plist": "88fe4a465a8e2d9dfbdd10767626bd4eab2822ae17ac26136195ba2e84f241a9",
+    "Standalone/LA BASSE.app/Contents/MacOS/LA BASSE": "8b8a5b2956fe81b744165c3071552af957f8e3c33ac27a5d47f51d384035624a",
+    "Standalone/LA BASSE.app/Contents/PkgInfo": "82502191c9484b04d685374f9879a0066069c49b8acae7a04b01d38d07e8eca0",
+    "Standalone/LA BASSE.app/Contents/Resources/RecentFilesMenuTemplate.nib": "718eb4c5a3a5564dd832ae9a36cf649f3ef257ce896dd921693eeb6101bd008a",
+    "VST3/LA BASSE.vst3/Contents/Info.plist": "1dd97fe197cae5210e1f41cc2931ca6e6d892c0ef3edb36d03ea3fcfd1b48c4e",
+    "VST3/LA BASSE.vst3/Contents/MacOS/LA BASSE": "9fcb21f17631b880857a71d15c3a2cdf9dfd1106cccd8eaf0796e1bd04708b61",
+    "VST3/LA BASSE.vst3/Contents/PkgInfo": "d06a80ba92de0833d0ed03de1b02b7c8913f126d9e8c8931b190765dd5d83b11",
+    "VST3/LA BASSE.vst3/Contents/Resources/moduleinfo.json": "f7058b1fff48a641c63445275b087469ffbba7c4b8392aaed07b724bad89371c",
+    "VST3/LA BASSE.vst3/Contents/_CodeSignature/CodeResources": "6686de10a28a2fe11b36cbb86dcbacc827cfc4ea116b4dabf1845e5aee629e9b"
+  },
+  "windows-x64": {
+    "Standalone/LA BASSE.exe": "4d326dc7b53516a0890eda4907a572b9322811609e6983a208c81de7d1e36647",
+    "VST3/LA BASSE.vst3/Contents/Resources/moduleinfo.json": "d93a88af1b9c086d4310a5df0e2a067bcf4698038cb6a21144b3099b1513e245",
+    "VST3/LA BASSE.vst3/Contents/x86_64-win/LA BASSE.vst3": "9eb87994b29832342ab10a570973201f70a527935fdfdff1296c4377a3228a34"
+  }
+}

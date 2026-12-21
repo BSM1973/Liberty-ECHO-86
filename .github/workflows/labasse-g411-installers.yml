@@ -1,0 +1,121 @@
+name: LA BASSE G4.11 — Release Center installers
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/labasse-g411-installers.yml'
+      - 'ReleaseCenter/labasse-g411/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: labasse-g411-51e7ccd-release-center
+  cancel-in-progress: false
+jobs:
+  source:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release labasse g411]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Require exact green source CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 100); do
+            run=$(gh api repos/BSM1973/Liberty-La-Basse/actions/runs/50837377214)
+            test "$(jq -r .head_sha <<< "$run")" = 51e7ccd716f4de02fb562a6485b33e26cd2b2969
+            if test "$(jq -r .status <<< "$run")" = completed; then
+              test "$(jq -r .conclusion <<< "$run")" = success
+              test "$(jq -r .head_branch <<< "$run")" = audio-tracker/real-di-local-qa-kit-141
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1
+  macos:
+    needs: source
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-La-Basse
+          run-id: 50837377214
+          name: La-Basse-macOS-ARM64
+          path: frozen-labasse
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-La-Basse
+          run-id: 50837377214
+          name: La-Basse-G411-MIDI-GOLD-MASTER-CANDIDATE
+          path: gold-master
+      - run: python3 ReleaseCenter/labasse-g411/import_candidate.py --platform macos-arm64 --input frozen-labasse --candidate gold-master --output approved
+      - name: Sign, notarize once, staple and verify macOS PKG
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: bash ReleaseCenter/labasse-g411/package_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-LA-BASSE-G411-macOS-ARM64-v0.1.6.13-SIGNED-NOTARIZED
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: La-Basse-G411-macOS-signing-evidence
+          path: release-evidence/
+          if-no-files-found: ignore
+  windows:
+    needs: source
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-La-Basse
+          run-id: 50837377214
+          name: La-Basse-Windows-x64
+          path: frozen-labasse
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: BSM1973/Liberty-La-Basse
+          run-id: 50837377214
+          name: La-Basse-G411-MIDI-GOLD-MASTER-CANDIDATE
+          path: gold-master
+      - run: python ReleaseCenter/labasse-g411/import_candidate.py --platform windows-x64 --input frozen-labasse --candidate gold-master --output approved
+      - name: Create and test Windows installer
+        shell: pwsh
+        run: ./ReleaseCenter/labasse-g411/package_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-LA-BASSE-G411-Windows-x64-v0.1.6.13-UNSIGNED
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: La-Basse-G411-Windows-installation-evidence
+          path: release-evidence/
+          if-no-files-found: ignore

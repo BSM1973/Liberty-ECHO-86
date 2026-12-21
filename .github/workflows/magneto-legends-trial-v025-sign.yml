@@ -1,0 +1,103 @@
+name: MAGNETO LEGENDS TRIAL v0.25 — Release Center private qualification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/magneto-legends-trial-v025-sign.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: magneto-legends-trial-v025-source-50850506747
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/magneto25/bridge.py keygen "$RUNNER_TEMP/magneto25-frozen"
+          cat > "$RUNNER_TEMP/magneto25-return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAomfXXRytUOKDpnXXJqPb
+          xNtmqQUf4PUksTaFQbzQBLzJ2xAh2qDA9PVlbUEwCTMVeC9/x1U/ddTm+CYbS9x8
+          qk8A+bes9B0YJI3wzR+dSxFggGw4ar1ygoJ32/cXdPUMEh6e2qi+KoHl6CSsfQwk
+          g3q+lSC1DvFt5V+rvTw3vtOdXTf+VFQsXjKW1G2MDnnFrnKrVbbv6+JqBqHx8vBf
+          ue0VP/9UhElomC6bOp9fel7friHHyON1vglWSwCNZC+1UCGzj/btnK0Dp+jWcMv+
+          VowDIxj87FR4SroPxjLEhHeW/d+nbZC91BsxJi3eDcGUmdQiQp3KjGwG4xOcdAe7
+          4C9UufVynnM29yaOPiPb9k2DUHTDAEx2lWBaDhKMCYmZYoa5p2i68rH+y7OPDfM0
+          rLSmyQWI0TyIV0b6VKVh4lq2pHBeEQ/fP4NkanX/YTYOCUOjQHlHc2gUkMUynEQE
+          5KUhTV6XED+0/Aa4FTt72+Ka4nmxpejrCFnBMynGWSrHAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magneto25-receiver-public-key
+          path: ${{ runner.temp }}/magneto25-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact green source candidates via encrypted bridge
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/magneto25/bridge.py receive "$RUNNER_TEMP/magneto25-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Extract exact three ARM64 trial bundles without recompiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/magneto25-frozen"
+          pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/magneto25-expanded"
+          payload="$RUNNER_TEMP/magneto25-expanded/Payload"
+          for spec in 'AU:Library/Audio/Plug-Ins/Components:component' 'VST3:Library/Audio/Plug-Ins/VST3:vst3' 'Standalone:Applications:app'; do
+            IFS=: read -r kind dir ext <<< "$spec"
+            name="MAGNETO LEGENDS TRIAL.$ext"
+            bundle="$payload/$dir/$name"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 0.3.4
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.magnetolegends.trial
+            codesign --verify --deep --strict "$bundle"
+            mkdir -p "approved/$kind"
+            ditto "$bundle" "approved/$kind/$name"
+          done
+          cp "$root/release-evidence/source.json" approved/source-manifest.json
+      - name: Sign app, verify installation and notarize once
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: bash ReleaseCenter/magneto25/package_mac.sh
+      - name: Preserve exact accepted installer and evidence without retry
+        if: always() && steps.received.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/magneto25-frozen"
+          for folder in release-output release-evidence notarized-recovery; do
+            if [[ -d "$folder" ]]; then mkdir -p "$root/$folder"; ditto "$folder" "$root/$folder"; fi
+          done
+          python ReleaseCenter/magneto25/bridge.py pack "$root" "$RUNNER_TEMP/magneto25-return.pub" "$RUNNER_TEMP/magneto25-encrypted/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: MAGNETO25-encrypted-qualification-delivery
+          path: ${{ runner.temp }}/magneto25-encrypted/result.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

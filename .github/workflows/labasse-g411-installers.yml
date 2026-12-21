@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   source:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release labasse g411]'))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release labasse g411 mac r2]'))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -58,7 +58,7 @@ jobs:
           name: La-Basse-G411-MIDI-GOLD-MASTER-CANDIDATE
           path: gold-master
       - run: python3 ReleaseCenter/labasse-g411/import_candidate.py --platform macos-arm64 --input frozen-labasse --candidate gold-master --output approved
-      - name: Sign, notarize once, staple and verify macOS PKG
+      - name: Preflight expanded, clean and upgrade payload; notarize corrected R2 once
         env:
           APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
           APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
@@ -82,6 +82,7 @@ jobs:
           path: release-evidence/
           if-no-files-found: ignore
   windows:
+    if: github.event_name == 'workflow_dispatch'
     needs: source
     runs-on: windows-2022
     timeout-minutes: 30

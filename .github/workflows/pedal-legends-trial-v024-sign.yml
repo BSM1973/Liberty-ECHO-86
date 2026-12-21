@@ -1,0 +1,103 @@
+name: PEDAL LEGENDS TRIAL v0.24 — Release Center private qualification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pedal-legends-trial-v024-sign.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: pedal-legends-trial-v024-source-50838444407
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/pedal24/bridge.py keygen "$RUNNER_TEMP/pedal24-frozen"
+          cat > "$RUNNER_TEMP/pedal24-return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAzJk4ITO/jW+gPA2Uaf+v
+          NfK5LpWNI4mxKtQLRXH5eqNHbUpRO2HP3Qk8M14OVeog7YbDtVrVoI52G4KjvPjX
+          ZNq94VaIe+qlpRmX2MrPnAmDvHXQcXLwuSrD0DiWLlv8sWTvf7jt6U0fwhIQluc8
+          ats3S7MPr2w5fbeZeslUOsEB6LFri4Oye7ncG/hTaXW1XVaAa1bMFFYC6M4lsW4o
+          KxHWyD3zH99/JMVEVZu7sf5DRNbga0RImcBXerY9/L7WlYnnTuGMmtOriMPaumTR
+          sGNVI1VfoM0bhhKCrvoLJJNAaM7ht2QWhqAG/vZwL3faCDE5kCGWgkdyUrjWWb2Z
+          L0G/nRuHhYBl6Cucxvu+AVSfCKbFKcs96sLyohpkrbrQQVY43AImrwJ/b6LJtWuf
+          +UwwmX88U72WV0C+VIWIG0VdZuxmBYFAGJNGnO5uSfBhSCxhJffMUUUluNgTw3Cd
+          Q/fu7xkT60BRbCmK9iN/WPRdlX/lEKJu7ey8uVrQR9vBAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pedal24-receiver-public-key
+          path: ${{ runner.temp }}/pedal24-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact green source candidates via encrypted bridge
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/pedal24/bridge.py receive "$RUNNER_TEMP/pedal24-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Extract exact three ARM64 trial bundles without recompiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/pedal24-frozen"
+          pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/pedal24-expanded"
+          payload="$RUNNER_TEMP/pedal24-expanded/Payload"
+          for spec in 'AU:Library/Audio/Plug-Ins/Components:component' 'VST3:Library/Audio/Plug-Ins/VST3:vst3' 'Standalone:Applications:app'; do
+            IFS=: read -r kind dir ext <<< "$spec"
+            name="PEDAL LEGENDS TRIAL.$ext"
+            bundle="$payload/$dir/$name"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 0.6.1
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.pedallegends.trial
+            codesign --verify --deep --strict "$bundle"
+            mkdir -p "approved/$kind"
+            ditto "$bundle" "approved/$kind/$name"
+          done
+          cp "$root/release-evidence/source.json" approved/source-manifest.json
+      - name: Sign app, verify installation and notarize once
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: bash ReleaseCenter/pedal24/package_mac.sh
+      - name: Preserve exact accepted installer and evidence without retry
+        if: always() && steps.received.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/pedal24-frozen"
+          for folder in release-output release-evidence notarized-recovery; do
+            if [[ -d "$folder" ]]; then mkdir -p "$root/$folder"; ditto "$folder" "$root/$folder"; fi
+          done
+          python ReleaseCenter/pedal24/bridge.py pack "$root" "$RUNNER_TEMP/pedal24-return.pub" "$RUNNER_TEMP/pedal24-encrypted/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: PEDAL24-encrypted-qualification-delivery
+          path: ${{ runner.temp }}/pedal24-encrypted/result.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

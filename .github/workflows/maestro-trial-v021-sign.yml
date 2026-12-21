@@ -1,0 +1,103 @@
+name: LIBERTY MAESTRO TRIAL v0.21 — Release Center private qualification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/maestro-trial-v021-sign.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: maestro-trial-v021-source-50771034401
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/maestro21/bridge.py keygen "$RUNNER_TEMP/maestro21-frozen"
+          cat > "$RUNNER_TEMP/maestro21-return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAw8ygFgvbqMWNxmJZ4gh9
+          Adkde1JxPRj/+P7vuI3syCinNr33n6YQcZk5JaYiKJTLiP6Kwe6p7GwsUD1fNfyL
+          XhO0ffcG7EeGQgkY+tmT++TOkEHyYpiNEIJSwjoQnJYq2Ngq0YrkyQP1D7xKsGGz
+          sUGS/bGqRKPXOQAkkAeN3fn1Gh3KSWBXD4ZB0YdbEKRQP0q89kmLG1FpOGOyQdMt
+          9OkzkqTlrXRXctJFUDD+GnFGNH/WD/PhpAlQRpdW32dwrQwcbC9na+EioMH6VY5x
+          RxUABAYjXkMNWXVD/fFBqJdfTf/Ics88JZ119mT9LvEHAwionIa+/VGrou9u7ZqA
+          ouFOtqlnskCfJ7hf6OhR+GacPCRaW3PRBUakJyR4X6TU1Wi/d+d1aj9RimfwvYY7
+          +s6zcJrkglcTjfQeEtfW2fmfRO6WfjNd6TDe4DGZeiDd5pvoCKJBUxUVZA5XWusN
+          X+Yx3TLFKjLr2iWwKe0tRoCXi/geH4AczO9FVPr6AYklAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maestro21-receiver-public-key
+          path: ${{ runner.temp }}/maestro21-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact green source candidates via encrypted bridge
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/maestro21/bridge.py receive "$RUNNER_TEMP/maestro21-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Extract exact three ARM64 trial bundles without recompiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/maestro21-frozen"
+          pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/maestro21-expanded"
+          payload="$RUNNER_TEMP/maestro21-expanded/Payload"
+          for spec in 'AU:Library/Audio/Plug-Ins/Components:component' 'VST3:Library/Audio/Plug-Ins/VST3:vst3' 'Standalone:Applications:app'; do
+            IFS=: read -r kind dir ext <<< "$spec"
+            name="LIBERTY MAESTRO TRIAL.$ext"
+            bundle="$payload/$dir/$name"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 1.0.5
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.maestro.trial
+            codesign --verify --deep --strict "$bundle"
+            mkdir -p "approved/$kind"
+            ditto "$bundle" "approved/$kind/$name"
+          done
+          cp "$root/release-evidence/source.json" approved/source-manifest.json
+      - name: Sign nested scanner and native Cocoa host, verify installation, notarize once
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: bash ReleaseCenter/maestro21/package_mac.sh
+      - name: Preserve exact accepted installer and evidence without retry
+        if: always() && steps.received.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/maestro21-frozen"
+          for folder in release-output release-evidence notarized-recovery; do
+            if [[ -d "$folder" ]]; then mkdir -p "$root/$folder"; ditto "$folder" "$root/$folder"; fi
+          done
+          python ReleaseCenter/maestro21/bridge.py pack "$root" "$RUNNER_TEMP/maestro21-return.pub" "$RUNNER_TEMP/maestro21-encrypted/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: MAESTRO21-encrypted-qualification-delivery
+          path: ${{ runner.temp }}/maestro21-encrypted/result.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

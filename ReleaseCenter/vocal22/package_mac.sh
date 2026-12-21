@@ -116,15 +116,6 @@ PYENT
  /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "/Applications/LIBERTY VOCAL STUDIO TRIAL.app/Contents/Info.plist"
  type=$(/usr/libexec/PlistBuddy -c 'Print :AudioComponents:0:type' "/Library/Audio/Plug-Ins/Components/LIBERTY VOCAL STUDIO TRIAL.component/Contents/Info.plist")
  [[ "$type" == aumf ]]
- /usr/bin/killall -u "$(id -un)" AudioComponentRegistrar 2>/dev/null || true
- discovered=0
- for attempt in {1..12}; do
-   if /usr/bin/auval -a > "$evidence/au-components.log" 2>&1 && awk -v t="$type" '$1==t && $2=="LvsT" && $3=="Lbms" {found=1} END {exit !found}' "$evidence/au-components.log"; then discovered=1; break; fi
-   sleep 5
- done
- [[ "$discovered" == 1 ]]
- /usr/bin/auval -v "$type" LvsT Lbms > "$evidence/auval.log" 2>&1
- grep -Fq 'AU VALIDATION SUCCEEDED' "$evidence/auval.log"
 # New, materially corrected installer, one Apple upload; prior digest explicitly forbidden.
 python3 "$script_dir/notarize.py" "$candidate" "$evidence"
 /usr/bin/xcrun stapler staple "$candidate" > "$evidence/staple.log" 2>&1
@@ -136,6 +127,24 @@ mkdir -p "$PWD/notarized-recovery"
 cp "$candidate" "$PWD/notarized-recovery/"
 sudo /usr/sbin/installer -pkg "$candidate" -target / > "$evidence/install-final.log" 2>&1
 verify_installed > "$evidence/installed-final.log" 2>&1
+# Validate the actual notarized delivery, not a pre-notarization installation.
+# The unsigned source AU already passed the same native test in the green run.
+# Retry registration and validation in a bounded window, never silently accept failure.
+ /usr/bin/killall -u "$(id -un)" AudioComponentRegistrar 2>/dev/null || true
+ validated=0
+ for attempt in {1..12}; do
+   /usr/bin/auval -a > "$evidence/au-components-$attempt.log" 2>&1 || true
+   if awk -v t="$type" '$1==t && $2=="LvsT" && $3=="Lbms" {found=1} END {exit !found}' "$evidence/au-components-$attempt.log" && /usr/bin/auval -v "$type" LvsT Lbms > "$evidence/auval.log" 2>&1 && grep -Fq 'AU VALIDATION SUCCEEDED' "$evidence/auval.log"; then
+     validated=1; break
+   fi
+   sleep 5
+ done
+ if [[ "$validated" != 1 ]]; then
+   cat "$evidence/au-components-12.log"
+   if [[ -f "$evidence/auval.log" ]]; then cat "$evidence/auval.log"; fi
+   exit 1
+ fi
+
 final="LIBERTY-VOCAL-STUDIO-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg"
 cp "$candidate" "$out/$final"
 (cd "$out" && shasum -a 256 "$final" > "$final.sha256")

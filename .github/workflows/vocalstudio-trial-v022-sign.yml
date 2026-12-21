@@ -30,15 +30,15 @@ jobs:
           python ReleaseCenter/vocal22/bridge.py keygen "$RUNNER_TEMP/vocal22-frozen"
           cat > "$RUNNER_TEMP/vocal22-return.pub" <<'PEM'
           -----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAu4Ofpi6HR8q6RGDHdy52
-          H9G6Osyqv3eZ6hWolJVhuflLdRzH5saWKajLosdmp7Tg8W6q9qIsUvc736Oa4ZFj
-          4dwC0YTJhXTierVoRjIkx75QqB8IMh67Ymfopn25PURY/65q8vKC91t8veplSjA5
-          o8rXiphBRp6hq3zQsmT9wPX8BO8PitROyMhggsofWfpjGspEn/OlaBS41CNYhVRN
-          FGFw02uBu8cnMfppDSAl4+HFZrp9qbLnCyCkZa0BSYu2BnaCBySuJdkh0J1ORu8g
-          gxO9OhCJhshHd620mYQdh2wlX+ezbeci9vbcmR5bur8WNF3mFxBE0NPA91hKLCmR
-          SR9OAclYHcGr/sxwC2zTGY7JrCmkED2+yzCjHqIcFz+lkhzeObwgChhULAONRnsU
-          j+mBcnrDQCV1Q3bhYdN3S6fZRIVrKaX910IopoChwcDCK1H1/R/sX6Q/ma6piHcV
-          +gu4dUrWzWxHkktenT5Sz7sWSTTOVVvfDDwaJHh0+5CbAgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEArdbEU4x+zzHaIYIR9qFF
+          w2OboacJhO7rFkN+2iSxKlDbDda0wm68xS/D2OQh/DoASEkZADNoXXVfUFzNkCAs
+          NcR7EtfH24O9E2yuP8uOMJ/AdV3pEWnXOjblxf8eXT0lZ4Hjzqt7fKOupIU8Et0B
+          FxoSBQju5Zmczy8fDd3JROGx9lyTLj66MRukZqUcYBZZj8jB60OfwEVF9Ec2cSZY
+          uJi+YonMRduPZb8DbpDNl7/Uo1VkC7zphZKq0apTBpLZ/CtCk8KzO2aoWgadC0cS
+          DaDAmKEEJnaX9IrUfeyIYivuCbQyQQ0M6iGO62nkoQSKn20SDjoZW9DYFA6yzFNR
+          mvGtWeVh9Z6ImA/72Oax5mkjsxWbN4IG/EDAmhJQykYEWDUQEG36PI5DsXVrjrwT
+          0RMvcmxZY5cVFdFoC1vkjbk+9g2zx30T0zH7dz8EEdEz630q7O0YUp3mHvAH1bVm
+          6nDprcyxNfCXIWyROx8V8BUHbp/IcNRg1+FRkAG+wocHAgMBAAE=
           -----END PUBLIC KEY-----
           PEM
       - uses: actions/upload-artifact@v4

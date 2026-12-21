@@ -1,0 +1,103 @@
+name: LIBERTY VOCAL STUDIO TRIAL v0.22 — Release Center private qualification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/vocalstudio-trial-v022-sign.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: vocalstudio-trial-v022-source-50781376646
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/vocal22/bridge.py keygen "$RUNNER_TEMP/vocal22-frozen"
+          cat > "$RUNNER_TEMP/vocal22-return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAu4Ofpi6HR8q6RGDHdy52
+          H9G6Osyqv3eZ6hWolJVhuflLdRzH5saWKajLosdmp7Tg8W6q9qIsUvc736Oa4ZFj
+          4dwC0YTJhXTierVoRjIkx75QqB8IMh67Ymfopn25PURY/65q8vKC91t8veplSjA5
+          o8rXiphBRp6hq3zQsmT9wPX8BO8PitROyMhggsofWfpjGspEn/OlaBS41CNYhVRN
+          FGFw02uBu8cnMfppDSAl4+HFZrp9qbLnCyCkZa0BSYu2BnaCBySuJdkh0J1ORu8g
+          gxO9OhCJhshHd620mYQdh2wlX+ezbeci9vbcmR5bur8WNF3mFxBE0NPA91hKLCmR
+          SR9OAclYHcGr/sxwC2zTGY7JrCmkED2+yzCjHqIcFz+lkhzeObwgChhULAONRnsU
+          j+mBcnrDQCV1Q3bhYdN3S6fZRIVrKaX910IopoChwcDCK1H1/R/sX6Q/ma6piHcV
+          +gu4dUrWzWxHkktenT5Sz7sWSTTOVVvfDDwaJHh0+5CbAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vocal22-receiver-public-key
+          path: ${{ runner.temp }}/vocal22-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact green source candidates via encrypted bridge
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/vocal22/bridge.py receive "$RUNNER_TEMP/vocal22-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Extract exact three ARM64 trial bundles without recompiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/vocal22-frozen"
+          pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/vocal22-expanded"
+          payload="$RUNNER_TEMP/vocal22-expanded/Payload"
+          for spec in 'AU:Library/Audio/Plug-Ins/Components:component' 'VST3:Library/Audio/Plug-Ins/VST3:vst3' 'Standalone:Applications:app'; do
+            IFS=: read -r kind dir ext <<< "$spec"
+            name="LIBERTY VOCAL STUDIO TRIAL.$ext"
+            bundle="$payload/$dir/$name"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 1.0.2
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.vocalstudio.trial
+            codesign --verify --deep --strict "$bundle"
+            mkdir -p "approved/$kind"
+            ditto "$bundle" "approved/$kind/$name"
+          done
+          cp "$root/release-evidence/source.json" approved/source-manifest.json
+      - name: Sign app, verify installation and notarize once
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: bash ReleaseCenter/vocal22/package_mac.sh
+      - name: Preserve exact accepted installer and evidence without retry
+        if: always() && steps.received.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/vocal22-frozen"
+          for folder in release-output release-evidence notarized-recovery; do
+            if [[ -d "$folder" ]]; then mkdir -p "$root/$folder"; ditto "$folder" "$root/$folder"; fi
+          done
+          python ReleaseCenter/vocal22/bridge.py pack "$root" "$RUNNER_TEMP/vocal22-return.pub" "$RUNNER_TEMP/vocal22-encrypted/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: VOCAL-STUDIO22-encrypted-qualification-delivery
+          path: ${{ runner.temp }}/vocal22-encrypted/result.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

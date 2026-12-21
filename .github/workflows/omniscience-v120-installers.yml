@@ -1,0 +1,218 @@
+name: OMNISCIENCE 1.2.0 — LIBERTY RELEASE CENTER
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/omniscience-v120-installers.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: omniscience-120-commercial
+  cancel-in-progress: false
+env:
+  SOURCE_REPO: BSM1973/Liberty-Omniscience
+  SOURCE_SHA: 03d45d516ee9cb8d9f6547363584b964e1acb007
+  SOURCE_RUN: '50828742805'
+  LIBERTY_PRODUCT_NAME: Omniscience
+  LIBERTY_SLUG: omniscience
+  LIBERTY_VERSION: '1.2.0'
+  LIBERTY_STANDALONE: 'true'
+  LIBERTY_NOTARY_AUTH: app-store-connect
+jobs:
+  qualify:
+    name: Wait for exact v1.2.0 native CI and verify approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    outputs:
+      mac_id: ${{ steps.gate.outputs.mac_id }}
+      mac_digest: ${{ steps.gate.outputs.mac_digest }}
+      mac_inner: ${{ steps.gate.outputs.mac_inner }}
+      win_id: ${{ steps.gate.outputs.win_id }}
+      win_digest: ${{ steps.gate.outputs.win_digest }}
+      win_inner: ${{ steps.gate.outputs.win_inner }}
+    steps:
+      - name: Require both builds and final approval on the exact commit
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, io, json, os, re, time, urllib.request, zipfile, subprocess
+          repo, sha, run = (os.environ[k] for k in ('SOURCE_REPO','SOURCE_SHA','SOURCE_RUN'))
+          base = 'https://api.github.com/repos/' + repo
+          def get(path):
+              req = urllib.request.Request(base + path, headers={'Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github+json','User-Agent':'Liberty-Release-Center'})
+              with urllib.request.urlopen(req,timeout=120) as response:
+                  return response.read()
+          def api(path):
+              return json.loads(get(path))
+          for _ in range(180):
+              state = api('/actions/runs/'+run)
+              assert state['head_sha']==sha and state['head_branch']=='main'
+              if state['status']=='completed':
+                  if state['conclusion']!='success':
+                      raise SystemExit('Native build red; commercial release blocked.')
+                  break
+              print('Native qualification pending', flush=True)
+              time.sleep(30)
+          else:
+              raise SystemExit('Native CI wait timed out')
+          jobs = api('/actions/runs/'+run+'/jobs?per_page=100')['jobs']
+          required = {'Windows x64','macOS ARM64','Commercial native binary final CI approval'}
+          assert required <= {j['name'] for j in jobs if j['conclusion']=='success'}
+          artifacts = api('/actions/runs/'+run+'/artifacts?per_page=100')['artifacts']
+          def artifact(name):
+              matches = [a for a in artifacts if a['name']==name and not a['expired']]
+              assert len(matches)==1, name
+              a=matches[0]
+              assert a['workflow_run']['head_sha']==sha and a['workflow_run']['id']==int(run)
+              assert re.fullmatch(r'sha256:[0-9a-f]{64}',a['digest'])
+              return a
+          prefix='Omniscience-v1.2.0-RELEASE-'
+          a=artifact(prefix+'final-approval')
+          data=subprocess.check_output(['gh','api','repos/'+repo+'/actions/artifacts/'+str(a['id'])+'/zip'])
+          assert hashlib.sha256(data).hexdigest()==a['digest'].split(':')[1]
+          with zipfile.ZipFile(io.BytesIO(data)) as z:
+              report=json.loads(z.read(prefix+'approval.json'))
+          assert report['status']=='ci-approved-commercial-candidate'
+          assert report['release']=='1.2.0' and report['commit']==sha and str(report['run_id'])==run
+          assert len(report['packages'])==2
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+              for key, platform, slug in [('mac','macOS ARM64','macOS-ARM64'),('win','Windows x64','Windows-x64')]:
+                  a=artifact(prefix+slug)
+                  p,=[p for p in report['packages'] if p['platform']==platform]
+                  assert p['version']=='1.2.0' and p['commit']==sha and str(p['run_id'])==run
+                  assert p['archive']==prefix+slug+'.zip' and re.fullmatch(r'[0-9a-f]{64}',p['archive_sha256'])
+                  print(f"{key}_id={a['id']}",file=out)
+                  print(f"{key}_digest={a['digest'].split(':')[1]}",file=out)
+                  print(f"{key}_inner={p['archive_sha256']}",file=out)
+          print('Exact native CI approval and both package records verified')
+          PY
+  mac:
+    name: Mac ARM64 — import, sign, Apple Accepted, staple and verify
+    needs: qualify
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Import exact approved native binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.qualify.outputs.mac_id }}
+          OUTER_SHA: ${{ needs.qualify.outputs.mac_digest }}
+          INNER_SHA: ${{ needs.qualify.outputs.mac_inner }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$SOURCE_REPO/actions/artifacts/$ARTIFACT_ID/zip" > frozen.zip
+          echo "$OUTER_SHA  frozen.zip" | shasum -a 256 -c -
+          unzip -q frozen.zip
+          archive=Omniscience-v1.2.0-RELEASE-macOS-ARM64.zip
+          echo "$INNER_SHA  $archive" | shasum -a 256 -c -
+          ditto -x -k "$archive" native
+          mkdir incoming
+          for spec in component:au vst3:vst3 app:app; do
+            ext=${spec%:*}; name=${spec#*:}
+            bundle="native/omniscience/Omniscience.$ext"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 1.2.0
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.omniscience
+            exe="$bundle/Contents/MacOS/Omniscience"
+            test "$(lipo -archs "$exe")" = arm64
+            chmod +x "$exe"
+            ditto -c -k --keepParent "$bundle" "incoming/$name.zip"
+          done
+      - name: Existing Release Center signing and notarization
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: bash ReleaseCenter/macos/sign_notarize.sh
+      - name: Verify signed and notarized installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-output
+          mv LIBERTY-omniscience-macOS-Universal-v1.2.0-SIGNED-NOTARIZED.pkg Liberty-Omniscience-1.2.0-macOS-ARM64-SIGNED-NOTARIZED.pkg
+          pkg=Liberty-Omniscience-1.2.0-macOS-ARM64-SIGNED-NOTARIZED.pkg
+          pkgutil --check-signature "$pkg"
+          xcrun stapler validate "$pkg"
+          spctl --assess --type install --verbose=2 "$pkg"
+          shasum -a 256 "$pkg" > "$pkg.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-Omniscience-1.2.0-macOS-ARM64-SIGNED-NOTARIZED
+          path: |
+            release-output/Liberty-Omniscience-1.2.0-macOS-ARM64-SIGNED-NOTARIZED.pkg
+            release-output/Liberty-Omniscience-1.2.0-macOS-ARM64-SIGNED-NOTARIZED.pkg.sha256
+          if-no-files-found: error
+          retention-days: 90
+  windows:
+    name: Windows x64 — approved binaries, Inno Setup installer
+    needs: qualify
+    runs-on: windows-2022
+    steps:
+      - name: Import and verify exact approved Windows binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.qualify.outputs.win_id }}
+          OUTER_SHA: ${{ needs.qualify.outputs.win_digest }}
+          INNER_SHA: ${{ needs.qualify.outputs.win_inner }}
+        shell: pwsh
+        run: |
+          curl.exe --fail --location --silent --show-error --proto "=https" --proto-redir "=https" --header "Authorization: Bearer $env:GH_TOKEN" "https://api.github.com/repos/$env:SOURCE_REPO/actions/artifacts/$env:ARTIFACT_ID/zip" --output frozen.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Artifact download failed' }
+          if ((Get-FileHash frozen.zip -Algorithm SHA256).Hash -ne $env:OUTER_SHA) { throw 'Artifact hash mismatch' }
+          Expand-Archive frozen.zip outer
+          $archive = 'outer/Omniscience-v1.2.0-RELEASE-Windows-x64.zip'
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:INNER_SHA) { throw 'Approved native archive hash mismatch' }
+          Expand-Archive $archive native
+          foreach ($p in @('native/Omniscience.exe','native/Omniscience.vst3/Contents/x86_64-win/Omniscience.vst3')) {
+            $v = (Get-Item $p).VersionInfo
+            if ($v.FileVersion -notmatch '^1\.2\.0(?:\.0)?$') { throw "Unexpected binary version: $p" }
+            $b = [IO.File]::ReadAllBytes((Resolve-Path $p))
+            $o = [BitConverter]::ToInt32($b,60)
+            if ([BitConverter]::ToUInt16($b,$o+4) -ne 0x8664) { throw 'Not x64' }
+          }
+      - name: Package with Inno Setup, no plugin recompilation
+        shell: pwsh
+        run: |
+          @'
+          [Setup]
+          AppId=LibertyMusicSoftware.Omniscience
+          AppName=Liberty Omniscience
+          AppVersion=1.2.0
+          DefaultDirName={autopf}\Liberty Music Software\Omniscience
+          ArchitecturesAllowed=x64compatible
+          ArchitecturesInstallIn64BitMode=x64compatible
+          OutputDir=release-output
+          OutputBaseFilename=Liberty-Omniscience-1.2.0-Windows-x64
+          PrivilegesRequired=admin
+          [Files]
+          Source: "native\Omniscience.exe"; DestDir: "{app}"; Flags: ignoreversion
+          Source: "native\Omniscience.vst3\*"; DestDir: "{commoncf}\VST3\Omniscience.vst3"; Flags: ignoreversion recursesubdirs createallsubdirs
+          [Icons]
+          Name: "{autoprograms}\Liberty Omniscience"; Filename: "{app}\Omniscience.exe"
+          '@ | Set-Content installer.iss
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+          $p = Get-Item release-output/Liberty-Omniscience-1.2.0-Windows-x64.exe
+          if ($p.Length -lt 100000) { throw 'Installer invalid' }
+          (Get-FileHash $p -Algorithm SHA256).Hash | Set-Content "$($p.FullName).sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liberty-Omniscience-1.2.0-Windows-x64
+          path: release-output/
+          if-no-files-found: error
+          retention-days: 90

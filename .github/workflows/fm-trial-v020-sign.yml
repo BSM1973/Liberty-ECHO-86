@@ -1,0 +1,148 @@
+name: FM EMANCIPATION TRIAL v0.20 — Release Center private qualification
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/fm-trial-v020-sign.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: fm-trial-v020-source-50763131525
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      LIBERTY_PRODUCT_NAME: FM Emancipation TRIAL
+      LIBERTY_SLUG: fm-emancipation-trial
+      LIBERTY_VERSION: '0.3.1'
+      LIBERTY_STANDALONE: 'true'
+      LIBERTY_NOTARY_AUTH: app-store-connect
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/trial/fm20_bridge.py keygen "$RUNNER_TEMP/fm20-frozen"
+          cat > "$RUNNER_TEMP/fm20-return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAwlmN088dw34T+tZbcN7/
+          wzt2UAUWocbHhXtRfo6pUUvGUcKn195okH5Smfr62Y+xVQpc/O7U49e6HrR7n3Ro
+          oRf0KqA9PI7hSbTzRhYZvFm3sLqnWiln0rpeTOZLPNkCxE5fS/N0tU65hVXO4sTd
+          rcrzFLjpe5D00q2jWo7ZkKjoYCGcq8CoYeeIb2oAcIbJV/PLXpAnucXWHCRU3+F1
+          XNQhWyHIQ2P5En6OGgRJzjxkWX+WhGhXCa9HuZGf+0NdnS+qMHAGWau03Y8rjCAK
+          nvOsTsQ1Jy8df4c/O0+b7E3G+iGIJVfmk/RYK4susJUyVnoJuZ69da7ET5ff0Weo
+          Tbah14siSTCZlvUgR1YPPsDvetr5MCSZ1ChK3mCSCm5l7p4bSh0ebdKw5c/ab+3m
+          ddQvVsxCS7tAp8xo/mwAzxuQLIOq+ykRtYW4z7BJIPn6DGOqXlbY4JlzjeuNpZAt
+          OyiPTDCWOKUrTmKptQahrB807JcZv7kkweGhRj3E70aZAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm20-receiver-public-key
+          path: ${{ runner.temp }}/fm20-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact green source candidates (scoped token or encrypted bridge)
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/trial/fm20_bridge.py receive "$RUNNER_TEMP/fm20-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Verify and extract exact Mac payload for signing without recompilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/fm20-frozen"
+          mkdir -p incoming
+          pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/fm20-expanded"
+          payload="$RUNNER_TEMP/fm20-expanded/Payload"
+          test -d "$payload"
+          for spec in 'Library/Audio/Plug-Ins/Components:component:au.zip' 'Library/Audio/Plug-Ins/VST3:vst3:vst3.zip' 'Applications:app:app.zip'; do
+            IFS=: read -r dir ext archive <<< "$spec"
+            bundle="$payload/$dir/$LIBERTY_PRODUCT_NAME.$ext"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = "$LIBERTY_VERSION"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.bsm.fmemancipation.trial
+            bin="$bundle/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")"
+            test "$(lipo -archs "$bin")" = arm64
+            codesign --verify --deep --strict "$bundle"
+            ditto -c -k --keepParent "$bundle" "incoming/$archive"
+          done
+          # Locally enable FM Emancipation TRIAL for the already proven shared ASC team route.
+          # The global Release Center script and every other product remain unchanged.
+          test "$(git hash-object ReleaseCenter/macos/sign_notarize.sh)" = 2f33002d83e6ad870e8dd00484b6ec27d7df9e0a
+          python - <<'PY'
+          from pathlib import Path
+          s=Path('ReleaseCenter/macos/sign_notarize.sh').read_text()
+          anchor='[[ "$LIBERTY_SLUG" == spectral-studio || "$LIBERTY_SLUG" == vocal-studio'
+          assert s.count(anchor)==1
+          s=s.replace(anchor,'[[ "$LIBERTY_SLUG" == fm-emancipation-trial || "$LIBERTY_SLUG" == spectral-studio || "$LIBERTY_SLUG" == vocal-studio')
+          Path('ReleaseCenter/macos/fm20-sign-local.sh').write_text(s)
+          PY
+          bash -n ReleaseCenter/macos/fm20-sign-local.sh
+      - name: Sign notarize once and staple using existing Release Center credentials
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/fm20-frozen"
+          if ! bash ReleaseCenter/macos/fm20-sign-local.sh > "$root/release-evidence/signing.log" 2>&1; then
+            echo "::error::Signing or notarization failed. Do not resubmit automatically."
+            exit 1
+          fi
+          name=LIBERTY-FM-EMANCIPATION-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg
+          mkdir -p "$root/release-output"
+          mv release-output/LIBERTY-fm-emancipation-trial-macOS-Universal-v0.3.1-SIGNED-NOTARIZED.pkg "$root/release-output/$name"
+          pkgutil --check-signature "$root/release-output/$name"
+          xcrun stapler validate "$root/release-output/$name"
+          spctl --assess --type install --verbose=2 "$root/release-output/$name"
+          python -c 'import json,sys; assert json.load(open(sys.argv[1]))["status"]=="Accepted"' "$RUNNER_TEMP/liberty-notarization.json"
+          cp "$RUNNER_TEMP/liberty-notarization.json" "$root/release-evidence/apple.json"
+          (cd "$root/release-output" && shasum -a 256 "$name" > "$name.sha256")
+          pkgutil --expand-full "$root/release-output/$name" "$RUNNER_TEMP/fm20-final-expanded"
+          sudo installer -pkg "$root/release-output/$name" -target /
+          for spec in 'Library/Audio/Plug-Ins/Components:component' 'Library/Audio/Plug-Ins/VST3:vst3' 'Applications:app'; do
+            IFS=: read -r dir ext <<< "$spec"
+            bundle="/$dir/$LIBERTY_PRODUCT_NAME.$ext"
+            codesign --verify --deep --strict "$bundle"
+            bin="$bundle/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")"
+            test "$(lipo -archs "$bin")" = arm64
+            cmp "$bin" "$RUNNER_TEMP/fm20-final-expanded/Payload/$dir/$LIBERTY_PRODUCT_NAME.$ext/Contents/MacOS/$(basename "$bin")"
+          done
+          echo "Apple Accepted; stapler, Gatekeeper and installed binaries verified. Physical host tests remain pending."
+      - name: Preserve submission evidence without retry
+        if: always() && steps.received.outcome == 'success'
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/liberty-notarization.json" ]]; then
+            cp "$RUNNER_TEMP/liberty-notarization.json" "$RUNNER_TEMP/fm20-frozen/release-evidence/apple.json"
+          fi
+      - name: Encrypt exact delivery and evidence for private handoff
+        if: always() && steps.received.outcome == 'success'
+        run: python ReleaseCenter/trial/fm20_bridge.py pack "$RUNNER_TEMP/fm20-frozen" "$RUNNER_TEMP/fm20-return.pub" "$RUNNER_TEMP/fm20-encrypted/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: FM20-encrypted-qualification-delivery
+          path: ${{ runner.temp }}/fm20-encrypted/result.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

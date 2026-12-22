@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Unchained Drive TRIAL 1.0.0</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline>
+    <line choice="ud-au"/>
+    <line choice="ud-vst3"/>
+    <line choice="ud-standalone"/>
+  </choices-outline>
+  <choice id="ud-au" title="Audio Unit" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.unchaineddrive.trial.AU"/></choice>
+  <choice id="ud-vst3" title="VST3" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.unchaineddrive.trial.VST3"/></choice>
+  <choice id="ud-standalone" title="Application Unchained Drive TRIAL" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.unchaineddrive.trial.Standalone"/></choice>
+  <pkg-ref id="com.libertymusicsoftware.unchaineddrive.trial.AU" version="1.0.0.1" onConclusion="none">ud-AU.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.unchaineddrive.trial.VST3" version="1.0.0.1" onConclusion="none">ud-VST3.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.unchaineddrive.trial.Standalone" version="1.0.0.1" onConclusion="none">ud-Standalone.pkg</pkg-ref>
+</installer-gui-script>
+
+

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>LOVE EQ TRIAL 0.1.0</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline>
+    <line choice="love-au"/>
+    <line choice="love-vst3"/>
+    <line choice="love-standalone"/>
+  </choices-outline>
+  <choice id="love-au" title="Audio Unit" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.loveeq.trial.AU"/></choice>
+  <choice id="love-vst3" title="VST3" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.loveeq.trial.VST3"/></choice>
+  <choice id="love-standalone" title="Application LOVE EQ TRIAL" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.loveeq.trial.Standalone"/></choice>
+  <pkg-ref id="com.libertymusicsoftware.loveeq.trial.AU" version="0.1.0.1" onConclusion="none">love-AU.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.loveeq.trial.VST3" version="0.1.0.1" onConclusion="none">love-VST3.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.loveeq.trial.Standalone" version="0.1.0.1" onConclusion="none">love-Standalone.pkg</pkg-ref>
+</installer-gui-script>
+
+

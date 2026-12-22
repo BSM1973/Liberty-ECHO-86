@@ -1,0 +1,137 @@
+name: COMPRESSEUR LEGENDS TRIAL v0.26 — Release Center distribution
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/compresseur-legends-trial-v026-release.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: compresseur-legends-trial-v026-source-51004196537
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/compresseur26/bridge.py keygen "$RUNNER_TEMP/compresseur26-frozen"
+          cat > "$RUNNER_TEMP/compresseur26-return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0PcsX/oS/OHYwqy81cmq
+          TtjgYBfNe/VIgTGv6GRKSKsuEh/j6PTKZewOMBuIvfJ0NQX9KbswGMz2tCsr9Jgf
+          kF8MmYoYOlSRQCORvDPYdil/Lw8AhTz0Gc3ahiVkVUjMapy70x4rNz++IOLjsunW
+          H7v+n6gdW2tJQGPlM3ct+dv0trR0+uS6wIG8VuwPZ4cOEftd0QfQO3N9HXllMIre
+          wpU81LlZE+NnxBCJn3rZDlUuk9x4SRdCgOlOjHnoMoKq4AGR0hPSD27FkKswJgWd
+          CZiY7hJezL2xWJaaLrK+wC0Lc7WjSazPPh13QMukeROC1i9Ml8XtGCyFXmSjeIgB
+          pREx0Q3vzewd7G5bCJtLwKTkPJVRJxr58YMYqmhaxkpuCKF5R1AY/6Tvn72X0Z6M
+          c5bhh+W9W517r0+MlzCQIvOwFbCkIAH++9RfCuv1/kqTDLuzz5X1n42mz6e0smtr
+          34yDpfr7Ewon7RUMLp256uhPtk9TYvpwTefkjoijJNLjAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compresseur26-receiver-public-key
+          path: ${{ runner.temp }}/compresseur26-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact green source candidates via encrypted bridge
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/compresseur26/bridge.py receive "$RUNNER_TEMP/compresseur26-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Extract exact three ARM64 trial bundles without recompiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/compresseur26-frozen"
+          pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/compresseur26-expanded"
+          payload="$RUNNER_TEMP/compresseur26-expanded/Payload"
+          for spec in 'AU:Library/Audio/Plug-Ins/Components:component' 'VST3:Library/Audio/Plug-Ins/VST3:vst3' 'Standalone:Applications:app'; do
+            IFS=: read -r kind dir ext <<< "$spec"
+            name="COMPRESSEUR LEGENDS TRIAL.$ext"
+            bundle="$payload/$dir/$name"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 1.0.0
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.compresseurlegends.trial
+            codesign --verify --deep --strict "$bundle"
+            mkdir -p "approved/$kind"
+            ditto "$bundle" "approved/$kind/$name"
+          done
+          cp "$root/release-evidence/source.json" approved/source-manifest.json
+      - name: Sign app, verify installation and notarize once
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: bash ReleaseCenter/compresseur26/package_mac.sh
+      - name: Preserve exact accepted installer and evidence without retry
+        if: always() && steps.received.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/compresseur26-frozen"
+          for folder in release-output release-evidence notarized-recovery; do
+            if [[ -d "$folder" ]]; then mkdir -p "$root/$folder"; ditto "$folder" "$root/$folder"; fi
+          done
+          python ReleaseCenter/compresseur26/bridge.py pack "$root" "$RUNNER_TEMP/compresseur26-return.pub" "$RUNNER_TEMP/compresseur26-encrypted/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: COMPRESSEUR26-encrypted-qualification-delivery
+          path: ${{ runner.temp }}/compresseur26-encrypted/result.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Publish only qualified TRIAL installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/compresseur26-frozen"
+          mac="LIBERTY-COMPRESSEUR-LEGENDS-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg"
+          win="LIBERTY-COMPRESSEUR-LEGENDS-TRIAL-14-jours-Windows-x64-UNSIGNED.exe"
+          cp "$root/LIBERTY-COMPRESSEUR-LEGENDS-TRIAL-1.0.0-Windows-x64-QUALIFICATION-UNSIGNED.exe" "release-output/$win"
+          python - "$root/release-evidence/source.json" "release-output/$win" <<'PY'
+          import hashlib,json,sys,struct
+          b=open(sys.argv[2],'rb').read()
+          assert hashlib.sha256(b).hexdigest()==json.load(open(sys.argv[1]))['files']['windows']['sha256']
+          assert b[:2]==b'MZ'
+          assert b[struct.unpack_from('<I',b,60)[0]:][:4]==b'PE\x00\x00'
+          print('Exact Windows installer verified; Authenticode not signed.')
+          PY
+          (cd release-output && shasum -a 256 -c "$mac.sha256")
+          xcrun stapler validate "release-output/$mac"
+          spctl --assess --type install --verbose=2 "release-output/$mac"
+          tag=compresseur-legends-trial-v0.26
+          gh release create "$tag" "release-output/$mac" "release-output/$win" --draft --target "$GITHUB_SHA" --title "COMPRESSEUR LEGENDS — TRIAL 14 jours v0.26" --notes "Essai 14 jours sans licence client. Mac ARM64 AU/VST3/Standalone signé et notarisé ; Windows x64 VST3/Standalone non signé Authenticode. Qualification CI uniquement, tests physiques non réalisés. FULL et DSP préservés." --latest=false
+          mkdir -p "$RUNNER_TEMP/release-verify"
+          gh release download "$tag" --dir "$RUNNER_TEMP/release-verify"
+          for f in "$mac" "$win"; do cmp "release-output/$f" "$RUNNER_TEMP/release-verify/$f"; done
+          test "$(gh release view "$tag" --json assets --jq '.assets|length')" = 2
+          gh release edit "$tag" --draft=false --latest=false
+          for f in "$mac" "$win"; do
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$f" -o "$RUNNER_TEMP/release-verify/public-$f"
+            cmp "release-output/$f" "$RUNNER_TEMP/release-verify/public-$f"
+          done
+          echo "Both public TRIAL downloads verified byte-for-byte."

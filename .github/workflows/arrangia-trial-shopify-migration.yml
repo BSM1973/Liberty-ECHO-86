@@ -1,0 +1,90 @@
+name: ARRANGIA TRIAL — migrate existing Shopify installers
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/arrangia-trial-shopify-migration.yml']
+permissions:
+  contents: write
+concurrency:
+  group: arrangia-trial-shopify-migration
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      TAG: arrangia-trial-shopify-migration
+    steps:
+      - name: Recover only the two existing public TRIAL downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          mkdir originals release-trial-only
+          curl --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' 'https://cdn.shopify.com/s/files/1/1114/8047/1891/files/LIBERTY-ARRANGIA-TRIAL-14-jours-Mac-ARM64.zip?v=1797697102' -o originals/mac.zip
+          curl --fail --location --silent --show-error --retry 3 --proto '=https' --proto-redir '=https' 'https://cdn.shopify.com/s/files/1/1114/8047/1891/files/LIBERTY-ARRANGIA-TRIAL-14-jours-Windows-x64.zip?v=1797697167' -o originals/windows.zip
+          shasum -a 256 originals/*.zip
+          python3 - <<'PY'
+          import hashlib, pathlib, zipfile, struct, shutil
+          out = pathlib.Path('release-trial-only')
+          for platform, extension, target in [
+              ('mac', '.pkg', 'LIBERTY-ARRANGIA-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg'),
+              ('windows', '.exe', 'LIBERTY-ARRANGIA-TRIAL-14-jours-Windows-x64-UNSIGNED.exe')]:
+              with zipfile.ZipFile('originals/'+platform+'.zip') as z:
+                  assert z.testzip() is None
+                  entries = [i for i in z.infolist() if not i.is_dir() and not i.filename.startswith('__MACOSX/')]
+                  candidates = [i for i in entries if pathlib.PurePosixPath(i.filename).suffix.lower() in ('.pkg','.exe','.msi','.dmg')]
+                  assert len(candidates)==1, [i.filename for i in candidates]
+                  i = candidates[0]
+                  name = pathlib.PurePosixPath(i.filename).name.lower()
+                  assert name.endswith(extension) and 'arrangia' in name and 'trial' in name and 'full' not in name, name
+                  assert 100000 < i.file_size < 2000000000
+                  with z.open(i) as src, (out/target).open('wb') as dst:
+                      shutil.copyfileobj(src,dst)
+                  with (out/target).open('rb') as f:
+                      assert f.read(4).startswith(b'xar!' if extension=='.pkg' else b'MZ')
+                      if extension=='.exe':
+                          f.seek(60); pe=struct.unpack('<I',f.read(4))[0]
+                          f.seek(pe); assert f.read(4)==b'PE\x00\x00'
+                  print('Exact source member:', i.filename, 'SHA256:', hashlib.sha256((out/target).read_bytes()).hexdigest())
+          PY
+      - name: Validate existing Mac notarization and signature (never resubmit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=release-trial-only/LIBERTY-ARRANGIA-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg
+          xcrun stapler validate "$pkg"
+          spctl --assess --type install --verbose=2 "$pkg"
+          pkgutil --check-signature "$pkg"
+          shasum -a 256 release-trial-only/*
+      - name: Publish only existing TRIAL installers and verify anonymous downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing overwrite"
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.txt" <<'EOF'
+          LIBERTY ARRANGIA — essai gratuit 14 jours.
+          Installateurs existants issus des deux archives TRIAL de la fiche officielle Shopify ; octets des installateurs conservés, sans recompilation ni nouvelle notarisation.
+          Mac Apple Silicon (ARM64) : AU, VST3, Standalone. Windows x64 : VST3, Standalone ; installateur non signé, avertissement SmartScreen possible.
+          Fermez votre DAW et désinstallez toute édition ARRANGIA existante avant installation. Aucun fichier FULL publié.
+          EOF
+          gh release create "$TAG" release-trial-only/*.pkg release-trial-only/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title "LIBERTY ARRANGIA — Essai gratuit 14 jours" --notes-file "$RUNNER_TEMP/notes.txt"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets | jq -e '.isDraft and (.assets|length)==2' >/dev/null
+          mkdir draft-download anonymous-download
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir draft-download --pattern '*.pkg' --pattern '*.exe'
+          for path in release-trial-only/*; do cmp "$path" "draft-download/$(basename "$path")"; done
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          for path in release-trial-only/*; do
+            name="$(basename "$path")"
+            url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name"
+            curl --fail --location --silent --show-error --retry 4 --retry-all-errors --proto '=https' --proto-redir '=https' -H 'Authorization:' "$url" -o "anonymous-download/$name"
+            cmp "$path" "anonymous-download/$name"
+            echo "Verified anonymous download: $url"
+          done
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url | jq -e '(.isDraft|not) and (.assets|length)==2'

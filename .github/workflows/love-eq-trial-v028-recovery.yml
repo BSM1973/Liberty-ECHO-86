@@ -1,0 +1,65 @@
+name: LOVE EQ TRIAL v0.28 — Recovery of accepted package
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/love-eq-trial-v028-recovery.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: love-eq-v028-recovery
+  cancel-in-progress: false
+jobs:
+  recover-validate-publish:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create one-time recovery receiver
+        run: |
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/love28/bridge.py keygen "$RUNNER_TEMP/love28-recovery-key"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: love28-recovery-receiver-public-key
+          path: ${{ runner.temp }}/love28-recovery-key/receiver.pub
+          retention-days: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: LOVE28-encrypted-qualification-delivery
+          repository: BSM1973/Liberty-ECHO-86
+          run-id: 51029079515
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/love28-original
+      - name: Recover exact accepted package without resubmitting
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/love28/recover.py "$RUNNER_TEMP/love28-recovery-key" "$RUNNER_TEMP/love28-original/result.json" release-output
+      - name: Verify notarization, installation and fresh AU registration
+        run: bash ReleaseCenter/love28/validate_recovered.sh
+      - name: Publish only qualified installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mac="LIBERTY-LOVE-EQ-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg"
+          win="LIBERTY-LOVE-EQ-TRIAL-14-jours-Windows-x64-UNSIGNED.exe"
+          tag=love-eq-trial-v0.28
+          if gh release view "$tag" >/dev/null 2>&1; then echo "Release already exists — inspect, do not overwrite"; exit 1; fi
+          gh release create "$tag" "release-output/$mac" "release-output/$win" --draft --target "$GITHUB_SHA" --title "LOVE EQ — TRIAL 14 jours v0.28" --notes "Essai 14 jours sans licence client. Mac ARM64 AU/VST3/Standalone signé et notarisé ; Windows x64 VST3/Standalone non signé Authenticode. Qualification CI uniquement ; tests physiques non réalisés. FULL et iOS préservés." --latest=false
+          mkdir -p "$RUNNER_TEMP/release-verify"
+          gh release download "$tag" --dir "$RUNNER_TEMP/release-verify"
+          for f in "$mac" "$win"; do cmp "release-output/$f" "$RUNNER_TEMP/release-verify/$f"; done
+          test "$(gh release view "$tag" --json assets --jq '.assets|length')" = 2
+          gh release edit "$tag" --draft=false --latest=false
+          for f in "$mac" "$win"; do
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$f" -o "$RUNNER_TEMP/release-verify/public-$f"
+            cmp "release-output/$f" "$RUNNER_TEMP/release-verify/public-$f"
+          done
+          echo "Both public TRIAL downloads verified byte-for-byte."

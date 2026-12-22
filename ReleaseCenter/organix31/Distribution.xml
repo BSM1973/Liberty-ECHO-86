@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Organix TRIAL 1.3.5</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline>
+    <line choice="ev-au"/>
+    <line choice="ev-vst3"/>
+    <line choice="ev-standalone"/>
+  </choices-outline>
+  <choice id="ev-au" title="Audio Unit" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.organix.trial.AU"/></choice>
+  <choice id="ev-vst3" title="VST3" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.organix.trial.VST3"/></choice>
+  <choice id="ev-standalone" title="Application Organix TRIAL" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.organix.trial.Standalone"/></choice>
+  <pkg-ref id="com.libertymusicsoftware.organix.trial.AU" version="1.3.5.1" onConclusion="none">ev-AU.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.organix.trial.VST3" version="1.3.5.1" onConclusion="none">ev-VST3.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.organix.trial.Standalone" version="1.3.5.1" onConclusion="none">ev-Standalone.pkg</pkg-ref>
+</installer-gui-script>
+
+

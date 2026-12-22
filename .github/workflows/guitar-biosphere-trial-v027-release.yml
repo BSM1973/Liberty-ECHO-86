@@ -1,0 +1,137 @@
+name: GUITAR BIOSPHERE TRIAL v0.27 — Release Center distribution
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/guitar-biosphere-trial-v027-release.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: guitar-biosphere-trial-v027-source-51014411691
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Create single-run receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/guitar27/bridge.py keygen "$RUNNER_TEMP/guitar27-frozen"
+          cat > "$RUNNER_TEMP/guitar27-return.pub" <<'PEM'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAtHvrUucd0psD9r+SwicJ
+          g6lBGeybRgWZE7Ry6GOOnaegdeg65ucTaBuUXe1TzEDKhGRFt0xZps5FSIN8Vpd3
+          GoToARlhQlGBdZP6eZAr0dVQeQ1gPPojqEkkrf0qz3VAQVUK5EGHHzP1O36GFv4M
+          vZZRj5DLkfao+c0w7bnj8r5b5cQSaYkqo/45IDAQ2/cdb3hzT2gdo9cbxKqK9N36
+          +96+Hirpjud/FQfHwK064dZN9CGW42mGjvNBr7zsfqz6xQ8ZVHL5H4W89yIR1NsM
+          pVoLdtE7MU6ZDH15Hx24G3Vsyw1Xb6QTzeRymVk3BdrxJAFCs448GKZU1+qtIm6r
+          ezILgId07dG1deAJsWJpbJS3t8+wi7G2u07FGaCXXMN97xfhC4EH6776+uFSDJsG
+          Q6kFuOCXDe837NmVYM8XCD8dVs3q8L/uO9JHg9jxGDCg2VLSB5Yz2dFhQ8YXit0g
+          8DndY5Sb5IT7rjSe7J256yrmySFgoMpypnsZIxyyMxPZAgMBAAE=
+          -----END PUBLIC KEY-----
+          PEM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guitar27-receiver-public-key
+          path: ${{ runner.temp }}/guitar27-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact green source candidates via encrypted bridge
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/guitar27/bridge.py receive "$RUNNER_TEMP/guitar27-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Extract exact three ARM64 trial bundles without recompiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/guitar27-frozen"
+          pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/guitar27-expanded"
+          payload="$RUNNER_TEMP/guitar27-expanded/Payload"
+          for spec in 'AU:Library/Audio/Plug-Ins/Components:component' 'VST3:Library/Audio/Plug-Ins/VST3:vst3' 'Standalone:Applications:app'; do
+            IFS=: read -r kind dir ext <<< "$spec"
+            name="GUITAR BIOSPHERE TRIAL.$ext"
+            bundle="$payload/$dir/$name"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 0.5.0
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.guitarbiosphere.trial
+            codesign --verify --deep --strict "$bundle"
+            mkdir -p "approved/$kind"
+            ditto "$bundle" "approved/$kind/$name"
+          done
+          cp "$root/release-evidence/source.json" approved/source-manifest.json
+      - name: Sign app, verify installation and notarize once
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: bash ReleaseCenter/guitar27/package_mac.sh
+      - name: Preserve exact accepted installer and evidence without retry
+        if: always() && steps.received.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/guitar27-frozen"
+          for folder in release-output release-evidence notarized-recovery; do
+            if [[ -d "$folder" ]]; then mkdir -p "$root/$folder"; ditto "$folder" "$root/$folder"; fi
+          done
+          python ReleaseCenter/guitar27/bridge.py pack "$root" "$RUNNER_TEMP/guitar27-return.pub" "$RUNNER_TEMP/guitar27-encrypted/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.received.outcome == 'success'
+        with:
+          name: GUITAR27-encrypted-qualification-delivery
+          path: ${{ runner.temp }}/guitar27-encrypted/result.json
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Publish only qualified TRIAL installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/guitar27-frozen"
+          mac="LIBERTY-GUITAR-BIOSPHERE-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg"
+          win="LIBERTY-GUITAR-BIOSPHERE-TRIAL-14-jours-Windows-x64-UNSIGNED.exe"
+          cp "$root/LIBERTY-GUITAR-BIOSPHERE-TRIAL-0.5.0-Windows-x64-QUALIFICATION-UNSIGNED.exe" "release-output/$win"
+          python - "$root/release-evidence/source.json" "release-output/$win" <<'PY'
+          import hashlib,json,sys,struct
+          b=open(sys.argv[2],'rb').read()
+          assert hashlib.sha256(b).hexdigest()==json.load(open(sys.argv[1]))['files']['windows']['sha256']
+          assert b[:2]==b'MZ'
+          assert b[struct.unpack_from('<I',b,60)[0]:][:4]==b'PE\x00\x00'
+          print('Exact Windows installer verified; Authenticode not signed.')
+          PY
+          (cd release-output && shasum -a 256 -c "$mac.sha256")
+          xcrun stapler validate "release-output/$mac"
+          spctl --assess --type install --verbose=2 "release-output/$mac"
+          tag=guitar-biosphere-trial-v0.27
+          gh release create "$tag" "release-output/$mac" "release-output/$win" --draft --target "$GITHUB_SHA" --title "GUITAR BIOSPHERE — TRIAL 14 jours v0.27" --notes "Essai 14 jours sans licence client. Mac ARM64 AU/VST3/Standalone signé et notarisé ; Windows x64 VST3/Standalone non signé Authenticode. Qualification CI uniquement, tests physiques non réalisés. FULL et DSP préservés." --latest=false
+          mkdir -p "$RUNNER_TEMP/release-verify"
+          gh release download "$tag" --dir "$RUNNER_TEMP/release-verify"
+          for f in "$mac" "$win"; do cmp "release-output/$f" "$RUNNER_TEMP/release-verify/$f"; done
+          test "$(gh release view "$tag" --json assets --jq '.assets|length')" = 2
+          gh release edit "$tag" --draft=false --latest=false
+          for f in "$mac" "$win"; do
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$f" -o "$RUNNER_TEMP/release-verify/public-$f"
+            cmp "release-output/$f" "$RUNNER_TEMP/release-verify/public-$f"
+          done
+          echo "Both public TRIAL downloads verified byte-for-byte."

@@ -8,7 +8,10 @@ specs={
  'mini':('liberty-mini-legend-trial-1.0.0-mpc.zip','fd8718a271cbf483e85609c406e8b862ca1743b5c0efc0417831aa6cb8a8d7b1','f127566ea26e8fbcc5d3632e9c91f2da6ef6ed3390257aa8669fbc9d46c23413'),
  'infinity':('liberty-infinity-trial-0.9.12-mpc.zip','743cf322ce44b77b0affd3f52f52827d097a4de9399db88a3a82b075926fcf82','993b490deb569badbfc85c7dcb30fd00bb1e52cd815461d6c5ce8965fbb735b4')}
 def sha(p):
- with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+ h=hashlib.sha256()
+ with open(p,'rb') as f:
+  for chunk in iter(lambda:f.read(1024*1024),b''):h.update(chunk)
+ return h.hexdigest()
 def b64(s):return base64.b64decode(s,validate=True)
 root=P(sys.argv[2]);root.mkdir(parents=True,exist_ok=True)
 if sys.argv[1]=='keygen':

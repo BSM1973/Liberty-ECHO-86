@@ -1,7 +1,7 @@
 [Setup]
 AppId=LibertyMusicSoftware.LaBasse
 AppName=LA BASSE
-AppVersion=0.1.6.23
+AppVersion=0.1.6.24
 AppPublisher=Liberty Music Software
 DefaultDirName={autopf}\Liberty Music Software\LA BASSE
 DefaultGroupName=Liberty Music Software
@@ -9,7 +9,7 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#Output}
-OutputBaseFilename=LIBERTY-LA-BASSE-G511-Windows-x64-v0.1.6.23-UNSIGNED
+OutputBaseFilename=LIBERTY-LA-BASSE-G511-Windows-x64-v0.1.6.24-UNSIGNED
 Compression=lzma2
 SolidCompression=yes
 UninstallDisplayIcon={app}\LA BASSE.exe

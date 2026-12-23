@@ -10,7 +10,7 @@ if (!(Test-Path $iscc)) {
 }
 & $iscc "/DApproved=$approved" "/DOutput=$out" "$PSScriptRoot\LaBasse.iss"
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
-$name = 'LIBERTY-LA-BASSE-G511-Windows-x64-v0.1.6.23-UNSIGNED.exe'
+$name = 'LIBERTY-LA-BASSE-G511-Windows-x64-v0.1.6.24-UNSIGNED.exe'
 $exe = Join-Path $out $name
 $test = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LANG=french' -Wait -PassThru
 if ($test.ExitCode -ne 0) { throw 'Installation failed' }

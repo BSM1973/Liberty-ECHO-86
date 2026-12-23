@@ -75,9 +75,9 @@ assert len(data)==1 and data[0]["RootRelativeBundlePath"]==sys.argv[2],data
 data[0].update(BundleIsRelocatable=False,BundleIsVersionChecked=False,BundleOverwriteAction="upgrade")
 with open(sys.argv[1],"wb") as f: plistlib.dump(data,f)
 PYPLIST
- /usr/bin/pkgbuild --root "$croot" --component-plist "$work/$kind.plist" --identifier "com.libertymusicsoftware.labasse.$kind" --version 0.1.6.23 --install-location / --filter '^$' --ownership recommended "$work/components/labasse-$kind.pkg"
+ /usr/bin/pkgbuild --root "$croot" --component-plist "$work/$kind.plist" --identifier "com.libertymusicsoftware.labasse.$kind" --version 0.1.6.24 --install-location / --filter '^$' --ownership recommended "$work/components/labasse-$kind.pkg"
 done
-candidate="$work/LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.23-INSTALLER-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
+candidate="$work/LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.24-INSTALLER-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg"
 /usr/bin/productbuild --distribution "$script_dir/Distribution.xml" --package-path "$work/components" --sign "$installer_identity" --keychain "$keychain" "$candidate"
 /usr/sbin/pkgutil --check-signature "$candidate" > "$evidence/pkg-signature-before.log" 2>&1
 grep -Fq 'Developer ID Installer:' "$evidence/pkg-signature-before.log"
@@ -117,7 +117,7 @@ mkdir -p "$PWD/notarized-recovery"
 cp "$candidate" "$PWD/notarized-recovery/"
 sudo /usr/sbin/installer -pkg "$candidate" -target / > "$evidence/install-final.log" 2>&1
 verify_installed > "$evidence/installed-final.log" 2>&1
-final="LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.23-SIGNED-NOTARIZED.pkg"
+final="LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.24-SIGNED-NOTARIZED.pkg"
 cp "$candidate" "$out/$final"
 (cd "$out" && shasum -a 256 "$final" > "$final.sha256")
 cp "$approved/source-manifest.json" "$out/source-manifest.json"

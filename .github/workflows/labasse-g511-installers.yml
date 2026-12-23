@@ -1,4 +1,4 @@
-name: LA BASSE G5.11 — private Audio Recovery candidate
+name: LA BASSE G5.11 — private Library and Grooves candidate
 on:
   push:
     branches: [main]
@@ -10,7 +10,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: labasse-g511-070e189-release-center
+  group: labasse-g511-ade9f34-release-center
   cancel-in-progress: false
 jobs:
   source:
@@ -18,14 +18,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require exact green G5.11 audio recovery source CI
+      - name: Require exact green G5.11 library and grooves source CI
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          run=$(gh api repos/BSM1973/Liberty-La-Basse/actions/runs/51293641952)
-          test "$(jq -r .head_sha <<< "$run")" = 070e1896bbbeb12accce0bcc0a4fda554ac89726
+          run=$(gh api repos/BSM1973/Liberty-La-Basse/actions/runs/51326043466)
+          test "$(jq -r .head_sha <<< "$run")" = ade9f344a51e98062465f4dd4f5f2ad4320a86fc
           test "$(jq -r .status <<< "$run")" = completed
           test "$(jq -r .conclusion <<< "$run")" = success
           test "$(jq -r .head_branch <<< "$run")" = audio-tracker/real-di-local-qa-kit-141
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Import immutable G5.11 archive and audio recovery lock
+      - name: Import immutable G5.11 archive and library and grooves lock
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ReleaseCenter/labasse-g511/import_candidate.py --platform macos-arm64 --output approved
@@ -57,7 +57,7 @@ jobs:
         run: bash ReleaseCenter/labasse-g511/package_mac.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.24-SIGNED-NOTARIZED
+          name: LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.25-SIGNED-NOTARIZED
           path: release-output/*
           if-no-files-found: error
           retention-days: 14
@@ -86,7 +86,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Import immutable G5.11 archive and audio recovery lock
+      - name: Import immutable G5.11 archive and library and grooves lock
         env:
           GH_TOKEN: ${{ github.token }}
         run: python ReleaseCenter/labasse-g511/import_candidate.py --platform windows-x64 --output approved
@@ -95,7 +95,7 @@ jobs:
         run: ./ReleaseCenter/labasse-g511/package_windows.ps1
       - uses: actions/upload-artifact@v4
         with:
-          name: LIBERTY-LA-BASSE-G511-Windows-x64-v0.1.6.24-UNSIGNED
+          name: LIBERTY-LA-BASSE-G511-Windows-x64-v0.1.6.25-UNSIGNED
           path: release-output/*
           if-no-files-found: error
           retention-days: 14

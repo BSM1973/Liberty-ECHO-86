@@ -1,4 +1,4 @@
-"""Import the exact green G5.11 audio recovery standard archives into the private G5.11 RC."""
+"""Import the exact green G5.11 library and grooves standard archives into the private G5.11 RC."""
 import argparse
 import hashlib
 import json
@@ -11,13 +11,13 @@ import urllib.error
 import urllib.request
 import zipfile
 
-COMMIT="070e1896bbbeb12accce0bcc0a4fda554ac89726"
-RUN=51293641952
+COMMIT="ade9f344a51e98062465f4dd4f5f2ad4320a86fc"
+RUN=51326043466
 REPO="BSM1973/Liberty-La-Basse"
 ARTIFACTS={
- "candidate": (17647539882, "La-Basse-G511-AUDIO-RECOVERY-CANDIDATE", 2307, "434da79ef9d68810da5cd0fa241d1ce0b7005167bf21eae28b344b2c061847b3"),
- "macos-arm64": (17647491454, "La-Basse-macOS-ARM64", 303213104, "7c9830492f57513b1b86f5bbc461a305dc4f72ce8defda379171360b8816ba81"),
- "windows-x64": (17646274125, "La-Basse-Windows-x64", 204818819, "ec80e5aacb2f9a052a1927126575b15a788204ef5c0678430c837e589bf3be51"),
+ "candidate": (17661879247, "La-Basse-G511-LIBRARY-GROOVES-CANDIDATE", 2303, "965b484f2661a9c13924256ed589adc2a428f277d876de0c492252a984b1f146"),
+ "macos-arm64": (17660838535, "La-Basse-macOS-ARM64", 303276135, "3394ae4fb6a638825c88e3e9774e8798d7e8cb4807cf95001266eefe22bf074f"),
+ "windows-x64": (17661811485, "La-Basse-Windows-x64", 204877114, "15c51a92a64e283b1a98d1e0fef031ffcf48d44182c21b70292fd9213582121a"),
 }
 EXPECTED={
  "macos-arm64": ("AU/LA BASSE.component", "VST3/LA BASSE.vst3", "Standalone/LA BASSE.app"),
@@ -68,9 +68,9 @@ def extract(archive,dst):
 def approve(root,report_path,dst,platform):
  report=json.loads(report_path.read_text(encoding="utf-8"))
  require(report["commit"]==COMMIT and report["baseline_run"]==51117266675
-  and report["status"]=="AUTOMATED_G511_AUDIO_RECOVERY_CANDIDATE" and report["locked_baseline_files"]==240
+  and report["status"]=="AUTOMATED_G511_LIBRARY_GROOVES_CANDIDATE" and report["locked_baseline_files"]==240
   and len(report["native_reference_cases"])==27 and report["physical_approval"] is False
-  and report["commercial_release_authorized"] is False and report["notarization_verified"] is False,"Invalid G5.11 audio recovery evidence")
+  and report["commercial_release_authorized"] is False and report["notarization_verified"] is False,"Invalid G5.11 library and grooves evidence")
  for case in report["native_reference_cases"].values():
   require(case["max_abs_delta_pcm16"]<=12 and case["rms_delta_pcm16"]<=2,"Audio comparison failed")
  architecture={"macos-arm64":"macOS-ARM64","windows-x64":"Windows-x64"}[platform]
@@ -95,7 +95,7 @@ def approve(root,report_path,dst,platform):
   target=dst/rel;target.parent.mkdir(parents=True,exist_ok=True)
   shutil.copy2(root/rel,target);require(sha(target)==digest,"Copy mismatch")
  (dst/"source-manifest.json").write_text(json.dumps({
-  "commit":COMMIT,"run":RUN,"platform":platform,"status":"G511_PRIVATE_AUDIO_RECOVERY_CANDIDATE",
+  "commit":COMMIT,"run":RUN,"platform":platform,"status":"G511_PRIVATE_LIBRARY_GROOVES_CANDIDATE",
   "source_zip_sha256":ARTIFACTS[platform][3],"qualification_zip_sha256":ARTIFACTS["candidate"][3],
   "qualification_report_sha256":sha(report_path),"physical_approval":False,
   "commercial_release_authorized":False,"files":approved},indent=2)+"\n")

@@ -8,7 +8,7 @@ from notary_api import NotaryAPI
 
 class LaBasseNotaryAPI(NotaryAPI):
     def authorize_labasse(self, name, evidence):
-        if not self._team_verified or name != "LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.24-INSTALLER-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg":
+        if not self._team_verified or name != "LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.25-INSTALLER-CANDIDATE-NOT-FOR-DISTRIBUTION.pkg":
             raise RuntimeError("LaBasse candidate or Apple team mismatch")
         history=self.run("history",[],evidence/"history.json",evidence/"history.stderr.log",120)
         if not isinstance(history.get("history"),list):

@@ -1,0 +1,54 @@
+name: LIBERTY MPC TRIAL — public beta Release Center
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mpc-trial-beta-public.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: mpc-trial-beta-public
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install 'cryptography==46.0.5'
+      - name: Create unique encrypted transfer receiver
+        run: python ReleaseCenter/mpc-beta-transfer.py keygen "$RUNNER_TEMP/mpc"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mpc-beta-receiver-public-key
+          path: ${{ runner.temp }}/mpc/receiver.pub
+          retention-days: 1
+      - name: Receive exact green artifacts and verify hashes and ELF
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/mpc-beta-transfer.py receive "$RUNNER_TEMP/mpc"
+      - name: Publish two verified prereleases, not FULL
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/mpc"
+          for tag in infinity-mpc-trial-beta-v0.9.12 mini-legend-mpc-trial-beta-v1.0.0; do
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Existing release; inspect before retry"; exit 1; fi
+          done
+          note='Bêta publique autorisée. Essai prévu pour 14 jours, ARM32 et ARM64, MPC OS 3.10.1+ avec External Plugin Support (Beta). Qualification CI uniquement : stockage, persistance, expiration réelle et fonctionnement sur matériel non validés. Sauvegardez vos projets avant utilisation. Pas de Mac/Windows, pas de notarisation Apple. Versions FULL inchangées.'
+          for row in 'infinity-mpc-trial-beta-v0.9.12|liberty-infinity-trial-0.9.12-mpc.zip|LIBERTY INFINITY MPC TRIAL — bêta 14 jours' 'mini-legend-mpc-trial-beta-v1.0.0|liberty-mini-legend-trial-1.0.0-mpc.zip|LIBERTY MINI LEGEND MPC TRIAL — bêta 14 jours'; do
+            IFS='|' read -r tag file title <<< "$row"
+            gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "$title" --notes "$note"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/check/$tag"
+            cmp "$file" "$RUNNER_TEMP/check/$tag/$file"
+          done
+          for row in 'infinity-mpc-trial-beta-v0.9.12|liberty-infinity-trial-0.9.12-mpc.zip' 'mini-legend-mpc-trial-beta-v1.0.0|liberty-mini-legend-trial-1.0.0-mpc.zip'; do
+            IFS='|' read -r tag file <<< "$row"
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$file" -o "$RUNNER_TEMP/check/$tag/public.zip"
+            cmp "$file" "$RUNNER_TEMP/check/$tag/public.zip"
+            echo "Public ZIP verified $tag"
+          done

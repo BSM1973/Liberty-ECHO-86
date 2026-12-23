@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Liberty MIDI Motion TRIAL 0.5.102</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline>
+    <line choice="ev-au"/>
+    <line choice="ev-vst3"/>
+  </choices-outline>
+  <choice id="ev-au" title="Audio Unit" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.midimotion.trial.AU"/></choice>
+  <choice id="ev-vst3" title="VST3" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.midimotion.trial.VST3"/></choice>
+  <pkg-ref id="com.libertymusicsoftware.midimotion.trial.AU" version="0.5.102" onConclusion="none">ev-AU.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.midimotion.trial.VST3" version="0.5.102" onConclusion="none">ev-VST3.pkg</pkg-ref>
+</installer-gui-script>
+
+

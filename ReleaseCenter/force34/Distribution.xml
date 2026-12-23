@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Force Multi Compressor TRIAL 0.2.7</title>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+  <choices-outline>
+    <line choice="ev-au"/>
+    <line choice="ev-vst3"/>
+    <line choice="ev-standalone"/>
+  </choices-outline>
+  <choice id="ev-au" title="Audio Unit" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.forcemulticompressor.trial.AU"/></choice>
+  <choice id="ev-vst3" title="VST3" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.forcemulticompressor.trial.VST3"/></choice>
+  <choice id="ev-standalone" title="Application Force Multi Compressor TRIAL" selected="true" enabled="false"><pkg-ref id="com.libertymusicsoftware.forcemulticompressor.trial.Standalone"/></choice>
+  <pkg-ref id="com.libertymusicsoftware.forcemulticompressor.trial.AU" version="0.2.7" onConclusion="none">ev-AU.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.forcemulticompressor.trial.VST3" version="0.2.7" onConclusion="none">ev-VST3.pkg</pkg-ref>
+  <pkg-ref id="com.libertymusicsoftware.forcemulticompressor.trial.Standalone" version="0.2.7" onConclusion="none">ev-Standalone.pkg</pkg-ref>
+</installer-gui-script>
+
+

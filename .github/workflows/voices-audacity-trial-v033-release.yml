@@ -1,0 +1,131 @@
+name: Voices Audacity TRIAL v0.33 — Release Center distribution
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/voices-audacity-trial-v033-release.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: voices-audacity-trial-v033-source-51287643799
+  cancel-in-progress: false
+jobs:
+  qualify-sign:
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reject already existing delivery or recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tag in voices-audacity-trial-v0.33 voices-audacity-trial-v0.33-recovery; do
+            if gh release view "$tag" >/dev/null 2>&1; then echo "Existing release or recovery; inspect instead of resubmitting"; exit 1; fi
+          done
+      - name: Create single-run receiver
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = ARM64
+          python -m pip install --disable-pip-version-check 'cryptography==46.0.5'
+          python ReleaseCenter/voices33/bridge.py keygen "$RUNNER_TEMP/voices33-frozen"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voices33-receiver-public-key
+          path: ${{ runner.temp }}/voices33-frozen/receiver.pub
+          retention-days: 1
+          if-no-files-found: error
+      - name: Receive exact green source candidates via encrypted bridge
+        id: received
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAL_READ_TOKEN: ${{ secrets.TRIAL_READ_TOKEN }}
+        run: python ReleaseCenter/voices33/bridge.py receive "$RUNNER_TEMP/voices33-frozen" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+      - name: Extract exact three ARM64 trial bundles without recompiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/voices33-frozen"
+          pkgutil --expand-full "$root/"*.pkg "$RUNNER_TEMP/voices33-expanded"
+          payload="$RUNNER_TEMP/voices33-expanded/Payload"
+          for spec in 'AU:Library/Audio/Plug-Ins/Components:component' 'VST3:Library/Audio/Plug-Ins/VST3:vst3' 'Standalone:Applications:app'; do
+            IFS=: read -r kind dir ext <<< "$spec"
+            name="Voices Audacity TRIAL.$ext"
+            bundle="$payload/$dir/$name"
+            plist="$bundle/Contents/Info.plist"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")" = 0.5.0
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = com.libertymusicsoftware.voicesaudacity.trial
+            codesign --verify --deep --strict "$bundle"
+            mkdir -p "approved/$kind"
+            ditto "$bundle" "approved/$kind/$name"
+          done
+          cp "$root/release-evidence/source.json" approved/source-manifest.json
+      - name: Sign app, verify installation and notarize once
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        shell: bash
+        run: bash ReleaseCenter/voices33/package_mac.sh
+      - name: Preserve exact submitted installer in nonpublic recovery draft on failure
+        if: failure() && steps.received.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if compgen -G 'notarized-recovery/*.pkg' >/dev/null; then
+            tag=voices-audacity-trial-v0.33-recovery
+            if gh release view "$tag" >/dev/null 2>&1; then exit 1; fi
+            gh release create "$tag" notarized-recovery/*.pkg --draft --target "$GITHUB_SHA" --title "PRIVATE RECOVERY — Voices Audacity v0.33" --notes "Not for distribution. Preserve exact candidate; inspect Apple submission history before any retry." --latest=false
+            for f in release-evidence/notary-submission-id.txt release-evidence/notary-submission-attempt.json release-evidence/notary-wait.json; do
+              if [[ -f "$f" ]]; then gh release upload "$tag" "$f"; fi
+            done
+          fi
+      - name: Publish only qualified TRIAL installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/voices33-frozen"
+          mac="LIBERTY-VOICES-AUDACITY-TRIAL-14-jours-Mac-ARM64-SIGNED-NOTARIZED.pkg"
+          win="LIBERTY-VOICES-AUDACITY-TRIAL-14-jours-Windows-x64-UNSIGNED.exe"
+          cp "$root/LIBERTY-VOICES-AUDACITY-TRIAL-0.5.0-Windows-x64-QUALIFICATION-UNSIGNED.exe" "release-output/$win"
+          python - "$root/release-evidence/source.json" "release-output/$win" <<'PY'
+          import hashlib,json,sys,struct
+          b=open(sys.argv[2],'rb').read()
+          assert hashlib.sha256(b).hexdigest()==json.load(open(sys.argv[1]))['files']['windows']['sha256']
+          assert b[:2]==b'MZ'
+          assert b[struct.unpack_from('<I',b,60)[0]:][:4]==b'PE\x00\x00'
+          print('Exact Windows installer verified; Authenticode not signed.')
+          PY
+          (cd release-output && shasum -a 256 -c "$mac.sha256")
+          xcrun stapler validate "release-output/$mac"
+          spctl --assess --type install --verbose=2 "release-output/$mac"
+          tag=voices-audacity-trial-v0.33
+          if gh release view "$tag" >/dev/null 2>&1; then echo "Release already exists; inspect first"; exit 1; fi
+          gh release create "$tag" "release-output/$mac" "release-output/$win" --draft --target "$GITHUB_SHA" --title "Voices Audacity — TRIAL 14 jours v0.33" --notes "Essai 14 jours sans licence client. Mac ARM64 AU/VST3/Standalone signé et notarisé ; Windows x64 VST3/Standalone non signé Authenticode. Qualification CI uniquement, tests physiques non réalisés. FULL et DSP préservés." --latest=false
+          mkdir -p "$RUNNER_TEMP/release-verify"
+          gh release download "$tag" --dir "$RUNNER_TEMP/release-verify"
+          for f in "$mac" "$win"; do cmp "release-output/$f" "$RUNNER_TEMP/release-verify/$f"; done
+          test "$(gh release view "$tag" --json assets --jq '.assets|length')" = 2
+          gh release edit "$tag" --draft=false --latest=false
+          for f in "$mac" "$win"; do
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$f" -o "$RUNNER_TEMP/release-verify/public-$f"
+            cmp "release-output/$f" "$RUNNER_TEMP/release-verify/public-$f"
+          done
+          echo "Both public TRIAL downloads verified byte-for-byte."

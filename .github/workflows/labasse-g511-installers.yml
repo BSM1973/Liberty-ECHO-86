@@ -1,0 +1,108 @@
+name: LA BASSE G5.11 — private Gold Master candidate
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/labasse-g511-installers.yml'
+      - 'ReleaseCenter/labasse-g511/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: labasse-g511-498f569-release-center
+  cancel-in-progress: false
+jobs:
+  source:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release labasse g511]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require exact green G5.10 source CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=$(gh api repos/BSM1973/Liberty-La-Basse/actions/runs/51131684136)
+          test "$(jq -r .head_sha <<< "$run")" = 498f56901d22337b88c1e9cc0e4f57079eeb50d7
+          test "$(jq -r .status <<< "$run")" = completed
+          test "$(jq -r .conclusion <<< "$run")" = success
+          test "$(jq -r .head_branch <<< "$run")" = audio-tracker/real-di-local-qa-kit-141
+  macos:
+    needs: source
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Import immutable G5.10 archive and sound lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ReleaseCenter/labasse-g511/import_candidate.py --platform macos-arm64 --output approved
+      - name: Sign, preflight, notarize once and verify installation
+        env:
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: bash ReleaseCenter/labasse-g511/package_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-LA-BASSE-G511-macOS-ARM64-v0.1.6.23-SIGNED-NOTARIZED
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: La-Basse-G511-notarized-recovery-NOT-FOR-DISTRIBUTION
+          path: notarized-recovery/
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: La-Basse-G511-macOS-signing-evidence
+          path: release-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+  windows:
+    needs: source
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Import immutable G5.10 archive and sound lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python ReleaseCenter/labasse-g511/import_candidate.py --platform windows-x64 --output approved
+      - name: Create and test installer
+        shell: pwsh
+        run: ./ReleaseCenter/labasse-g511/package_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LIBERTY-LA-BASSE-G511-Windows-x64-v0.1.6.23-UNSIGNED
+          path: release-output/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: La-Basse-G511-Windows-installation-evidence
+          path: release-evidence/
+          if-no-files-found: ignore
+          retention-days: 14

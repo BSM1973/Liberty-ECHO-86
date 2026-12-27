@@ -1,9 +1,7 @@
 # LIBERTY RELEASE CENTER · ALL ACCESS
 
-Adaptateur pour une seule session de notarisation des quinze paquets Apple Silicon déjà signés et qualifiés. Le contrôle préalable du Mac rapproche le lot des 45 modules Mac et du bilan privé Windows pour les 30 modules Windows. Le centre refuse toute compilation ou modification de FULL et TRIAL. Aucune exécution de Windows dans le centre.
+Une session traite uniquement les quinze installateurs Mac déjà signés et qualifiés. Le Mac contrôle le lot et le bilan de 75 modules puis chiffre sa sélection pour la clé publique éphémère du travail GitHub. L'adaptateur consulte l’historique Apple et demande des autorisations limitées au dépôt des empreintes vérifiées. Seules les empreintes chiffrées transitent dans le dépôt. La réponse chiffrée, accessible uniquement au Mac de préparation, est conservée comme artefact pendant un jour.
 
-La session utilise un seul exécuteur macOS standard sur la branche dédiée. Le relais authentifie le travail GitHub avec OpenID Connect et la révision exacte. Le Mac chiffre les paquets pour la clé éphémère de cette session. Les paquets, reçus privés et secrets sont exclus du dépôt, des journaux et des artefacts publics. L’étape Apple utilise les identifiants de notarisation du centre.
+Le Mac transmet directement à Apple les octets signés. Les installateurs restent hors de GitHub. Le vert de ce travail confirme les statuts Accepted. La distribution exige en plus les 15 tickets agrafés et validés, le contrôle Gatekeeper, la vérification des modules et la relecture du catalogue sur le Mac. Aucun changement de FULL, TRIAL, Windows, Netlify ou Shopify.
 
-Seul le succès des quinze vérifications Apple, de l’agrafage des tickets et de Gatekeeper déclenche le retour de validation. Le Mac applique les tickets aux copies locales et contrôle les téléchargements chiffrés. La publication en boutique reste séparée.
-
-En cas d’erreur après soumission, vérifier d’abord l’historique Apple. Ne jamais redémarrer les soumissions à l’aveugle.
+L’adaptateur refuse les réexécutions et la double soumission. En cas d’interruption, vérifier l’historique avant toute autre session. Ne jamais déposer d’identifiants, de clés privées ou de paquets dans le dépôt.

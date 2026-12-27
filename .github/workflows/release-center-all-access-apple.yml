@@ -1,11 +1,10 @@
-name: LIBERTY RELEASE CENTER — ALL ACCESS · Apple 15
+name: LIBERTY RELEASE CENTER — ALL ACCESS · Dépôt direct chez Apple
 on:
   push:
     branches: ['release-center/all-access-apple-15']
     paths: ['ReleaseCenter/AllAccess/start.json']
 permissions:
   contents: read
-  id-token: write
 concurrency:
   group: release-center-all-access-apple-15
   cancel-in-progress: false
@@ -17,9 +16,9 @@ jobs:
       github.ref == 'refs/heads/release-center/all-access-apple-15' &&
       github.event.repository.private == false &&
       github.run_attempt == '1' &&
-      github.event.head_commit.message == 'Release Center - notarize qualified ALL ACCESS packages (Mac only)'
-    name: 15 PKG ARM64 · import, Apple, ticket et Gatekeeper
-    timeout-minutes: 50
+      github.event.head_commit.message == 'Release Center - direct Apple notarization for ALL ACCESS only'
+    name: 15 PKG ARM64 · Autorisations et reçus Apple
+    timeout-minutes: 62
     runs-on: macos-15
     defaults:
       run:
@@ -32,20 +31,56 @@ jobs:
           sparse-checkout: ReleaseCenter/AllAccess
           persist-credentials: false
           fetch-depth: 1
-      - name: Réception privée des 15 PKG signés
-        run: node runner.mjs receive
-      - name: Notariser et contrôler sans recompiler
+      - name: Contrôler le compte Apple sans soumission
         env:
           LIBERTY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
-          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
           APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
-        run: python3 -IB submit.py
-      - name: Confirmer la validation au Mac
-        run: node runner.mjs done
-      - name: Signaler une interruption au Mac
-        if: failure()
-        run: node runner.mjs failed
-      - name: Retirer le répertoire temporaire privé
+        run: python3 -IB session.py check
+      - name: Préparer la session unique
+        id: open
+        run: node receiver.mjs open
+      - name: Rendre disponible la clé publique éphémère
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ECHO-PUBLIC-${{ steps.open.outputs.public }}
+          path: ${{ runner.temp }}/liberty-rc-${{ github.run_id }}/public.txt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Attendre les seules empreintes chiffrées
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node receiver.mjs receive
+      - name: Préparer uniquement les requêtes Apple des empreintes validées
+        env:
+          LIBERTY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: python3 -IB session.py grant
+      - name: Chiffrer les autorisations pour le seul Mac de fabrication
+        run: node receiver.mjs seal
+      - name: Transmettre uniquement la réponse chiffrée
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ECHO87-${{ github.run_id }}
+          path: ${{ runner.temp }}/liberty-rc-${{ github.run_id }}/ECHO87-${{ github.run_id }}.lbt
+          if-no-files-found: error
+          retention-days: 1
+      - name: Vérifier les quinze statuts Accepted auprès d’Apple
+        env:
+          LIBERTY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: python3 -IB session.py wait
+      - name: Nettoyer le dossier privé
         if: always()
-        run: node runner.mjs clean
+        run: node receiver.mjs clean

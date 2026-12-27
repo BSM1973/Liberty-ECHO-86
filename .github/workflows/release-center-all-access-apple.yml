@@ -18,7 +18,7 @@ jobs:
       github.run_attempt == '1' &&
       github.event.head_commit.message == 'Release Center - direct Apple notarization for ALL ACCESS only'
     name: 15 PKG ARM64 · Autorisations et reçus Apple
-    timeout-minutes: 62
+    timeout-minutes: 78
     runs-on: macos-15
     defaults:
       run:

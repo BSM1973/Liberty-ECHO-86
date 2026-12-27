@@ -11,7 +11,7 @@ async function fetchBatch(){
   const base='https://api.github.com/repos/'+repo;
   const start=Date.now();
   let errors=0;
-  while(Date.now()-start<1200000){
+  while(Date.now()-start<2100000){
     let r;
     try{
       r=await fetch(base+'/contents/'+path+'?ref='+encodeURIComponent(branch),{
@@ -25,7 +25,7 @@ async function fetchBatch(){
       return d;
     }
     if(r?.status!==404&&++errors>=5)throw Error('E_REPO');
-    await delay(7000);
+    await delay(12000);
   }
   throw Error('E_TIMEOUT');
 }

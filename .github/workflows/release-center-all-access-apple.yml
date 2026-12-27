@@ -1,0 +1,51 @@
+name: LIBERTY RELEASE CENTER — ALL ACCESS · Apple 15
+on:
+  push:
+    branches: ['release-center/all-access-apple-15']
+    paths: ['ReleaseCenter/AllAccess/start.json']
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: release-center-all-access-apple-15
+  cancel-in-progress: false
+jobs:
+  apple15:
+    if: >-
+      github.repository == 'BSM1973/Liberty-ECHO-86' &&
+      github.repository_id == '1456985229' &&
+      github.ref == 'refs/heads/release-center/all-access-apple-15' &&
+      github.event.repository.private == false &&
+      github.run_attempt == '1' &&
+      github.event.head_commit.message == 'Release Center - notarize qualified ALL ACCESS packages (Mac only)'
+    name: 15 PKG ARM64 · import, Apple, ticket et Gatekeeper
+    timeout-minutes: 50
+    runs-on: macos-15
+    defaults:
+      run:
+        shell: bash
+        working-directory: ReleaseCenter/AllAccess
+    steps:
+      - name: Importer le seul adaptateur du Release Center
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          sparse-checkout: ReleaseCenter/AllAccess
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Réception privée des 15 PKG signés
+        run: node runner.mjs receive
+      - name: Notariser et contrôler sans recompiler
+        env:
+          LIBERTY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_APP_PASSWORD: ${{ secrets.APPLE_NOTARY_APP_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+        run: python3 -IB submit.py
+      - name: Confirmer la validation au Mac
+        run: node runner.mjs done
+      - name: Signaler une interruption au Mac
+        if: failure()
+        run: node runner.mjs failed
+      - name: Retirer le répertoire temporaire privé
+        if: always()
+        run: node runner.mjs clean

@@ -26,6 +26,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # The workflow validates the run and its receipt artifact before allowing this step.
 # Recheck the application and both executables before opening any certificate.
+umask 022
 env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/python3 -B - "$pkg" "$work" "$approval" "${LDM_RUN:?}" "${LDM_COMMIT:?}" "${LDM_ASSET:?}" <<'PY'
 from candidate import Path, SHA, expand, check
 import sys, json, re
@@ -37,6 +38,7 @@ check(data == dict(version="0.2.0", scope="mac-arm64", sha256=SHA, run=int(run),
 app=expand(Path(pkg),Path(work)/'expanded')
 app.rename(Path(work)/app.name)
 PY
+umask 077
 app="$work/Liberty Download Manager.app"
 engine="$app/Contents/MacOS/LibertyEngine"
 for name in APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 APPLE_P12_PASSWORD APPLE_NOTARY_TEAM_ID IOS_ASC_PRIVATE_KEY IOS_ASC_KEY_ID IOS_ASC_ISSUER_ID IOS_TEAM_ID; do
@@ -67,6 +69,7 @@ app_id="$(/usr/bin/security find-identity -v -p codesigning "$keychain" | awk -F
 pkg_id="$(/usr/bin/security find-identity -v "$keychain" | awk -F '"' '/Developer ID Installer:/{print $2}')"
 [[ "$app_id" == "Developer ID Application: "*"($team)" && "$pkg_id" == "Developer ID Installer: "*"($team)" ]]
 [[ "$app_id" != *$'\n'* && "$pkg_id" != *$'\n'* ]]
+umask 022
 for target in "$engine" "$app"; do
   /usr/bin/codesign --force --timestamp --options runtime --sign "$app_id" --keychain "$keychain" "$target"
   /usr/bin/codesign --verify --strict "$target"
@@ -77,6 +80,7 @@ file=Liberty-Download-Manager-0.2.0-Mac-ARM64-Signed.pkg
 signed="$work/$file"
 /usr/bin/productbuild --component "$app" /Applications --timestamp --sign "$pkg_id" --keychain "$keychain" "$signed"
 /usr/sbin/pkgutil --check-signature "$signed" | grep -F "$pkg_id" >/dev/null
+umask 077
 auth=(--key "$work/key.p8" --key-id "$kid" --issuer "$issuer")
 # Submit exactly once. Record the ID separately before waiting.
 pending="$RUNNER_TEMP/ldm-pending"
@@ -99,6 +103,7 @@ PY
 /usr/bin/xcrun stapler validate "$signed"
 /usr/sbin/pkgutil --check-signature "$signed" | grep -F "$pkg_id" >/dev/null
 /usr/sbin/spctl --assess --type install --verbose=2 "$signed"
+umask 022
 /usr/sbin/pkgutil --expand-full "$signed" "$work/check"
 ditto_app="$(find "$work/check" -type d -name 'Liberty Download Manager.app' -print)"
 [[ -d "$ditto_app" && "$ditto_app" == "$work/check/"* ]]
@@ -106,6 +111,16 @@ ditto_app="$(find "$work/check" -type d -name 'Liberty Download Manager.app' -pr
 for name in LibertyDownloadManager LibertyEngine; do
   cmp "$app/Contents/MacOS/$name" "$ditto_app/Contents/MacOS/$name"
 done
+/usr/bin/python3 -I - "$ditto_app" <<'PY'
+from pathlib import Path
+import sys
+app=Path(sys.argv[1])
+for path in [app,*app.rglob("*")]:
+    mask = 0o005 if path.is_dir() or path.parent.name=="MacOS" else 0o004
+    if path.is_symlink() or path.stat().st_mode & mask != mask:
+        raise SystemExit("Package permission check failed")
+PY
+umask 077
 mkdir "$dest"
 mv "$signed" "$dest/$file"
 (cd "$dest" && /usr/bin/shasum -a 256 "$file" > SHA256SUMS.txt)

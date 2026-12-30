@@ -8,6 +8,8 @@ on:
       - 'ReleaseCenter/LDM020/sign.sh'
       - 'ReleaseCenter/LDM020/intake.py'
       - 'ReleaseCenter/LDM020/test_intake.py'
+      - 'ReleaseCenter/LDM020/deliver.py'
+      - 'ReleaseCenter/LDM020/test_deliver.py'
 permissions:
   contents: read
 jobs:
@@ -24,6 +26,8 @@ jobs:
         run: python3 -B ReleaseCenter/LDM020/test_candidate.py
       - name: Tester le refus des dépôts publics et des reçus non conformes
         run: python3 -B ReleaseCenter/LDM020/test_intake.py
+      - name: Tester la relecture du fichier avec des données factices hors ligne
+        run: python3 -B ReleaseCenter/LDM020/test_deliver.py
       - name: Vérifier le script de signature sans clé et sans appel externe
         run: |
           set -euo pipefail

@@ -1,0 +1,37 @@
+name: LIBERTY RELEASE CENTER · LDM 0.2.0 · Prérequis Windows
+on:
+  push:
+    branches: ['release-center/ldm-windows-020']
+    paths: ['.github/workflows/release-center-ldm020-windows-preflight.yml']
+permissions: {}
+jobs:
+  readiness:
+    if: >-
+      github.repository == 'BSM1973/Liberty-ECHO-86' &&
+      github.repository_id == '1456985229' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/release-center/ldm-windows-020' &&
+      github.run_attempt == '1' &&
+      github.event.head_commit.message == 'Release Center - LDM 0.2.0 - check Windows signing readiness'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Vérifier SignTool et la disponibilité du profil Windows Liberty
+        shell: pwsh
+        env:
+          LIBERTY_PROFILE_READY: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 != '' && secrets.WINDOWS_SIGNING_PFX_PASSWORD != '' && secrets.WINDOWS_SIGNING_CERT_THUMBPRINT != '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ARCH -ne 'X64' -or $env:RUNNER_OS -ne 'Windows') { throw 'Windows x64 required' }
+          $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -File | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $tool) { throw 'Missing Windows SDK SignTool' }
+          $sig = Get-AuthenticodeSignature -LiteralPath $tool.FullName
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw 'Untrusted SDK tool' }
+          Write-Host 'Windows x64 SDK SignTool verified.'
+          if ($env:LIBERTY_PROFILE_READY -ne 'true') {
+            Write-Host '::warning::LDM Windows signing profile incomplete. No signing performed.'
+            'Profil de signature Windows incomplet. Aucune signature effectuée.' >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            Write-Host 'LDM Windows signing profile configured. No signing performed.'
+            'Profil de signature configuré. Certificat à valider avant signature.' >> $env:GITHUB_STEP_SUMMARY
+          }

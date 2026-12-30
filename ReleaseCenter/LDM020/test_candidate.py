@@ -13,11 +13,12 @@ class FrozenPackage(unittest.TestCase):
         self.assertNotIn('go build',script)
         steps=['app=expand(', 'security import ', 'codesign --force', 'productbuild --component',
                'notarytool submit ', 'notarytool wait ', "!='Accepted'", 'stapler staple ',
-               'stapler validate ', 'spctl --assess ', 'mkdir "$dest"']
+               'stapler validate ', 'spctl --assess ', 'Package permission check failed', 'mkdir "$dest"']
         positions=[script.index(step) for step in steps]
         self.assertEqual(positions,sorted(positions))
         snippets=re.findall(r"<<'PY'\n(.*?)\nPY\n",script,re.DOTALL)
-        self.assertEqual(len(snippets),2)
+        self.assertEqual(len(snippets),3)
+        self.assertIn('Package permission check failed',snippets[2])
         for snippet in snippets:
             compile(snippet,'sign.sh','exec')
 

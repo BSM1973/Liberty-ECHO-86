@@ -25,8 +25,13 @@ ROOT = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "ldm-input"
 
 def api(path, binary=False):
     cmd = ["gh","api","repos/"+REPO+"/"+path]
-    if binary:
+    # The artifact endpoint redirects from the JSON API to the ZIP.
+    # Only the release-asset endpoint accepts application/octet-stream.
+    if binary and path.startswith("releases/assets/"):
         cmd += ["-H", "Accept: application/octet-stream"]
+    elif binary:
+        check(path.startswith("actions/artifacts/") and path.endswith("/zip"), "Unexpected transfer")
+        cmd += ["-H", "Accept: application/json"]
     data = subprocess.check_output(cmd)
     return data if binary else json.loads(data)
 

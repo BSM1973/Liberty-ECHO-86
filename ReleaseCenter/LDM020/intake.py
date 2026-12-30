@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import zipfile
 
 from candidate import SHA, SIZE, PKG, check, verify_pkg
@@ -63,8 +64,27 @@ def receipt(run,commit,asset):
                 asset=asset,approved=True)
 
 
+def wait_for_original():
+    for attempt in range(16):
+        assets = require_draft()
+        print("Private draft asset count:",len(assets),flush=True)
+        if assets:
+            check(len(assets)==1, "Only the original PKG is permitted")
+            if assets[0]["state"]=="uploaded":
+                ident=assets[0]["id"]
+                check(type(ident) is int and ident>0, "Invalid asset ID")
+                source_asset(assets,ident)
+                return ident
+        if attempt<15:
+            time.sleep(12)
+    raise ValueError("No complete package received in the private draft")
+
+
 def qualify(asset):
+    if asset==0:
+        asset=wait_for_original()
     receive(asset)
+    print("Verified LDM asset ID:",asset)
     report=receipt(int(os.environ["GITHUB_RUN_ID"]),os.environ["GITHUB_SHA"],asset)
     (ROOT/"approved.json").write_text(json.dumps(report,sort_keys=True)+"\n")
     print("Approved transfer of exactly the frozen PKG. Apple checks still pending.")

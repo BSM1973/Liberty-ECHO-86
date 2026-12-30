@@ -20,6 +20,14 @@ class Gate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 intake.source_asset(assets,14)
 
+    def test_wait_for_original(self):
+        a=dict(id=14,state="uploaded",size=intake.SIZE,digest="sha256:"+intake.SHA)
+        with patch.object(intake.time,"sleep"),patch.object(intake,"require_draft",side_effect=[[],[dict(a,state="new")],[a]]):
+            self.assertEqual(intake.wait_for_original(),14)
+        for assets in ([],[a,a],[dict(a,size=1)],[dict(a,id=-1)],[dict(a,digest="sha256:"+"0"*64)]):
+            with patch.object(intake.time,"sleep"),patch.object(intake,"require_draft",return_value=assets),self.assertRaises(ValueError):
+                intake.wait_for_original()
+
     def test_public_release_refused(self):
         hidden=dict(id=intake.DRAFT,draft=True,published_at=None,tag_name=intake.TAG,assets=[])
         with patch.object(intake,"api",return_value=hidden):

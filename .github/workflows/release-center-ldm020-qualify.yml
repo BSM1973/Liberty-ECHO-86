@@ -1,0 +1,47 @@
+name: LIBERTY RELEASE CENTER · LDM 0.2.0 · Qualification du PKG
+on:
+  push:
+    branches: ['release-center/ldm-mac-020']
+    paths: ['ReleaseCenter/LDM020/upload.json']
+permissions:
+  contents: read
+concurrency:
+  group: liberty-ldm-020-import
+  cancel-in-progress: false
+jobs:
+  qualify:
+    if: >-
+      github.repository == 'BSM1973/Liberty-ECHO-86' &&
+      github.repository_id == '1456985229' &&
+      github.ref == 'refs/heads/release-center/ldm-mac-020' &&
+      github.run_attempt == '1' &&
+      github.event.head_commit.message == 'Release Center - LDM 0.2.0 - qualify original upload'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: ReleaseCenter/LDM020
+      - name: Vérifier le PKG d’origine sans l’exécuter
+        working-directory: ReleaseCenter/LDM020
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset=$(python3 -I -c 'import json;print(int(json.load(open("upload.json"))["asset"]))')
+          python3 -B intake.py qualify "$asset"
+      - name: Conserver uniquement la preuve de qualification
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: LDM-020-qualified-input
+          path: ${{ runner.temp }}/ldm-input/approved.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retirer la copie temporaire du PKG
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/ldm-input/Liberty-Download-Manager-0.2.0-Mac-ARM64.pkg"

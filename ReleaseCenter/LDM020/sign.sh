@@ -79,7 +79,11 @@ signed="$work/$file"
 /usr/sbin/pkgutil --check-signature "$signed" | grep -F "$pkg_id" >/dev/null
 auth=(--key "$work/key.p8" --key-id "$kid" --issuer "$issuer")
 # Submit exactly once. Record the ID separately before waiting.
-result="$RUNNER_TEMP/ldm-submission.json"
+pending="$RUNNER_TEMP/ldm-pending"
+mkdir -m 700 "$pending"
+cp -p "$signed" "$pending/$file"
+(cd "$pending" && /usr/bin/shasum -a 256 "$file" > SHA256SUMS.txt)
+result="$pending/ldm-submission.json"
 /usr/bin/xcrun notarytool submit "$signed" "${auth[@]}" --output-format json > "$result"
 submission=$(/usr/bin/plutil -extract id raw -o - "$result")
 [[ "$submission" =~ ^[0-9a-fA-F-]{36}$ ]]
@@ -106,3 +110,5 @@ mkdir "$dest"
 mv "$signed" "$dest/$file"
 (cd "$dest" && /usr/bin/shasum -a 256 "$file" > SHA256SUMS.txt)
 printf '{"id":"%s","status":"Accepted","stapled":true,"gatekeeper":true}\n' "$submission" > "$dest/accepted.json"
+rm -f "$pending/$file" "$pending/SHA256SUMS.txt" "$result"
+rmdir "$pending"

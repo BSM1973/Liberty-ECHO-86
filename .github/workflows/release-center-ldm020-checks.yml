@@ -6,6 +6,8 @@ on:
       - 'ReleaseCenter/LDM020/candidate.py'
       - 'ReleaseCenter/LDM020/test_candidate.py'
       - 'ReleaseCenter/LDM020/sign.sh'
+      - 'ReleaseCenter/LDM020/intake.py'
+      - 'ReleaseCenter/LDM020/test_intake.py'
 permissions:
   contents: read
 jobs:
@@ -20,6 +22,8 @@ jobs:
           sparse-checkout: ReleaseCenter/LDM020
       - name: Tester les refus de fichiers incorrects, sans importer ni signer de PKG
         run: python3 -B ReleaseCenter/LDM020/test_candidate.py
+      - name: Tester le refus des dépôts publics et des reçus non conformes
+        run: python3 -B ReleaseCenter/LDM020/test_intake.py
       - name: Vérifier le script de signature sans clé et sans appel externe
         run: |
           set -euo pipefail

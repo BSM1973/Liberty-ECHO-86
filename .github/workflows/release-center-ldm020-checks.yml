@@ -1,0 +1,21 @@
+name: LIBERTY RELEASE CENTER · LDM 0.2.0 · Contrôles d’import
+on:
+  push:
+    branches: ['release-center/ldm-mac-020']
+    paths:
+      - 'ReleaseCenter/LDM020/candidate.py'
+      - 'ReleaseCenter/LDM020/test_candidate.py'
+permissions:
+  contents: read
+jobs:
+  policy:
+    if: github.repository_id == '1456985229' && github.ref == 'refs/heads/release-center/ldm-mac-020'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: ReleaseCenter/LDM020
+      - name: Tester les refus de fichiers incorrects, sans importer ni signer de PKG
+        run: python3 -B ReleaseCenter/LDM020/test_candidate.py

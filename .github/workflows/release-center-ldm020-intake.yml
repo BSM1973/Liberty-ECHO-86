@@ -1,0 +1,57 @@
+name: LIBERTY RELEASE CENTER · LDM 0.2.0 · Réception Mac
+on:
+  push:
+    branches: ['release-center/ldm-mac-020']
+    paths: ['ReleaseCenter/LDM020/intake.json']
+permissions:
+  contents: read
+concurrency:
+  group: liberty-ldm-020-intake
+  cancel-in-progress: false
+jobs:
+  intake:
+    if: >-
+      github.repository == 'BSM1973/Liberty-ECHO-86' &&
+      github.repository_id == '1456985229' &&
+      github.ref == 'refs/heads/release-center/ldm-mac-020' &&
+      github.run_attempt == '1' &&
+      github.event.head_commit.message == 'Release Center - LDM 0.2.0 - prepare private Mac intake'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Préparer le brouillon sans créer de version publique
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json,subprocess
+          def api(path, body=None):
+              cmd = ["gh","api","repos/BSM1973/Liberty-ECHO-86/" + path]
+              if body is not None:
+                  cmd.extend(["--method","POST","--input","-"])
+              return json.loads(subprocess.check_output(cmd,input=json.dumps(body).encode() if body is not None else None))
+          tag="ldm-v0.2.0-mac-candidate"
+          releases = api("releases?per_page=100")
+          if len(releases)>=100: raise RuntimeError("Review all release pages before continuing")
+          matches = [r for r in releases if r["tag_name"]==tag]
+          if len(matches)>1 or (matches and not matches[0]["draft"]):
+              raise RuntimeError("Review existing tag")
+          if not matches:
+              result=api("releases",{
+                  "tag_name":tag,
+                  "target_commitish":"a50bdd180b12c71d000c24555267039f2baca4db",
+                  "name":"LIBERTY DOWNLOAD MANAGER · 0.2.0 · Mac · BROUILLON",
+                  "body":"Contrôle du PKG Apple Silicon 0.2.0. Dépose le fichier Liberty-Download-Manager-0.2.0-Mac-ARM64.pkg dans la zone des pièces jointes en bas de page puis enregistre le brouillon. Ne publie pas la version. Ne joins aucun certificat ni mot de passe.",
+                  "draft":True, "prerelease":True, "generate_release_notes":False
+              })
+          else:
+              result=matches[0]
+          if not result["draft"] or result["tag_name"]!=tag: raise RuntimeError("Draft verification failed")
+          verified=api("releases/"+str(int(result['id'])))
+          if not verified["draft"] or verified["published_at"] is not None: raise RuntimeError("Draft expected")
+          print("Draft confirmed",int(result["id"]))
+          PY

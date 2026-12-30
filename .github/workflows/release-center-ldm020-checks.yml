@@ -5,6 +5,7 @@ on:
     paths:
       - 'ReleaseCenter/LDM020/candidate.py'
       - 'ReleaseCenter/LDM020/test_candidate.py'
+      - 'ReleaseCenter/LDM020/sign.sh'
 permissions:
   contents: read
 jobs:
@@ -19,3 +20,11 @@ jobs:
           sparse-checkout: ReleaseCenter/LDM020
       - name: Tester les refus de fichiers incorrects, sans importer ni signer de PKG
         run: python3 -B ReleaseCenter/LDM020/test_candidate.py
+      - name: Vérifier le script de signature sans clé et sans appel externe
+        run: |
+          set -euo pipefail
+          bash -n ReleaseCenter/LDM020/sign.sh
+          if bash ReleaseCenter/LDM020/sign.sh /tmp/missing.pkg /tmp/missing.json; then
+            echo "Input guard failed"
+            exit 1
+          fi

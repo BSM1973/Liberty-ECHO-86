@@ -1,0 +1,67 @@
+name: LIBERTY RELEASE CENTER · LDM 0.2.0 · Signature et notarisation Mac
+on:
+  push:
+    branches: ['release-center/ldm-mac-020']
+    paths: ['ReleaseCenter/LDM020/authorize.json']
+permissions:
+  contents: read
+concurrency:
+  group: liberty-ldm-020-mac-sign
+  cancel-in-progress: false
+jobs:
+  mac:
+    if: >-
+      github.repository == 'BSM1973/Liberty-ECHO-86' &&
+      github.repository_id == '1456985229' &&
+      github.ref == 'refs/heads/release-center/ldm-mac-020' &&
+      github.run_attempt == '1' &&
+      github.event.head_commit.message == 'Release Center - LDM 0.2.0 - sign qualified Mac installer'
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ReleaseCenter/LDM020
+    env:
+      LDM_RUN: '52758110455'
+      LDM_COMMIT: '3043f22a7171857624205b465460dde188f22468'
+      LDM_ASSET: '971804391'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: ReleaseCenter/LDM020
+      - name: Contrôler le reçu et télécharger le PKG d’origine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B intake.py confirm "$LDM_RUN" "$LDM_COMMIT" "$LDM_ASSET" "18242873620" "71c7cca5d43b8304842c362292c111d01f8295514289f3aff7543445f5f3bc20"
+      - name: Vérifier les exécutables, signer et demander la notarisation Apple
+        id: apple
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          bash sign.sh "$RUNNER_TEMP/ldm-input/Liberty-Download-Manager-0.2.0-Mac-ARM64.pkg" "$RUNNER_TEMP/ldm-input/approved.json"
+      - name: Vérifier le transfert dans le brouillon privé
+        if: ${{ always() && (steps.apple.outcome == 'success' || steps.apple.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_STATE: ${{ steps.apple.outcome }}
+        run: python3 -B deliver.py "$SIGNING_STATE"
+      - name: Effacer les copies temporaires du Mac
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/ldm-input" "$RUNNER_TEMP/ldm-pending" "$RUNNER_TEMP/ldm-delivery"
+          rm -f "$RUNNER_TEMP/LDM-020-recovery.zip"

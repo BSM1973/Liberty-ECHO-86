@@ -57,13 +57,22 @@ jobs:
               u=urllib.parse.urlsplit(url)
               if u.scheme!='https' or u.netloc!='raw.githubusercontent.com':raise ValueError()
               data=urllib.request.build_opener(Local).open(url,timeout=60).read(10652987)
-              if hashlib.sha256(data).hexdigest()!='f8abab45785f8edd49eb742af20255998d347721e6499622a51471bdc9bd6174':raise ValueError()
+              if hashlib.sha256(data).hexdigest()!='3dccaeca0fd67623c86812af95fd645d9e7871ddcda84655fc90f878ebda4c9f':raise ValueError()
           except Exception:raise SystemExit('Private input rejected') from None
           Path('incoming').mkdir()
-          Path('incoming/app.zip').write_bytes(data)
+          Path('incoming/build.zip').write_bytes(data)
           PY
           awk 'NR==210 {print "chmod 755 \"$root\" \"$root/Applications\"; find \"$destination\" -type d -exec chmod 755 {} +; find \"$destination\" -type f -exec chmod 644 {} +; chmod 755 \"$destination/Contents/MacOS/Omniscience\""} NR==175 || NR==247 || NR==248 {next} NR==177 {print "specs=()";next} {print}' ReleaseCenter/macos/sign_notarize.sh | sed 's/macOS-Universal/macOS-ARM64/g;s/SLUG}.installer/SLUG}.client.installer/' > "$RUNNER_TEMP/client.sh"
           bash -n "$RUNNER_TEMP/client.sh"
+      - name: Build private Client arm64
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/Downloads"
+          ditto -x -k incoming/build.zip "$RUNNER_TEMP/kit"
+          bash "$RUNNER_TEMP/kit/Browser100/Compiler-Mac.command" > "$RUNNER_TEMP/build.log" 2>&1 || { grep -Eo 'error: [[:alnum:] ]{1,35}|CMake Error|OpenSSL|JUCE|CMake prêt|compilateur Apple' "$RUNNER_TEMP/build.log" | tail -10; exit 1; }
+          mv "$RUNNER_TEMP"/kit/Browser100/Build-Mac-*/app.zip incoming/app.zip
+          mv incoming/build.zip "$RUNNER_TEMP/input.zip"
       - name: Developer ID, Apple Accepted, staple and Gatekeeper
         env:
           LIBERTY_PRODUCT_NAME: Omniscience Client V1.00

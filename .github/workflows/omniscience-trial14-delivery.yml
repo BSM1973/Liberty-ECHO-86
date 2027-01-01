@@ -1,0 +1,33 @@
+name: LIBERTY RELEASE CENTER — OMNISCIENCE Trial 14 delivery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/omniscience-trial14-delivery.yml']
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.actor == 'BSM1973' && !github.event.repository.private && startsWith(github.event.head_commit.message, 'LRC14 deliver ')
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: omniscience-trial14-v100
+      GH_REPO: BSM1973/Liberty-ECHO-86
+    steps:
+      - name: Verify the two trial installers and Apple ticket
+        run: |
+          set -euo pipefail
+          mkdir payload
+          gh api repos/BSM1973/Liberty-ECHO-86/git/blobs/cb4c2d3260beff6c32c69620266f983ba99c655f -H 'Accept: application/vnd.github.raw+json' > payload/OMNISCIENCE-Trial14-Mac-ARM64.pkg
+          echo '8a7822cc370a04db099c36a68c07371d012a90f6f48a5304f2486f26ed513ac6  OMNISCIENCE-Trial14-Mac-ARM64.pkg' >> SHA256
+          gh api repos/BSM1973/Liberty-ECHO-86/git/blobs/4cb81e495d1dd7d4cdddab99b42105c120eb0110 -H 'Accept: application/vnd.github.raw+json' > payload/OMNISCIENCE-Trial14-Windows-x64.exe
+          echo 'df6019d70512906c125f47f7ea84942cae2e616e12f9b06b9e296d82e2baa262  OMNISCIENCE-Trial14-Windows-x64.exe' >> SHA256
+          (cd payload && shasum -a 256 -c ../SHA256)
+          xcrun stapler validate payload/*.pkg
+          spctl -a -t install -vv payload/*.pkg
+          pkgutil --payload-files payload/*.pkg | grep 'Omniscience Trial 14 days.app/Contents/MacOS/Omniscience'
+          gh release create "$TAG" payload/* --target "$GITHUB_SHA" --draft --latest=false --title "LIBERTY OMNISCIENCE — Essai gratuit 14 jours" --notes "Applications autonomes. Mac Apple Silicon signé et notarisé. Windows x64 non signé. Essai local de 14 jours dès le premier lancement. Banques OMNISOURCE non incluses."
+          gh release download "$TAG" --dir verify
+          (cd verify && shasum -a 256 -c ../SHA256)
+          gh release edit "$TAG" --draft=false --latest=false

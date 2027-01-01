@@ -1,0 +1,100 @@
+name: LIBERTY RELEASE CENTER — Client 1.00 private Mac
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/omniscience-client100-private.yml']
+permissions:
+  contents: read
+jobs:
+  mac:
+    if: github.repository == 'BSM1973/Liberty-ECHO-86' && !github.event.repository.private && github.actor == 'BSM1973' && startsWith(github.event.head_commit.message, 'LRC100 sign ')
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ReleaseCenter
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Isolated receiver
+        run: |
+          set -eu
+          umask 077
+          python -m pip install --disable-pip-version-check cryptography==46.0.5
+          echo '53c6451e577f6947cac711c064018f9804dfd50401e5d0edf42611062aabb90b  ReleaseCenter/trial/encrypted_bridge.py' | shasum -a 256 -c -
+          echo 'a1fa9e82671be4df7b55f70560edccebafc7d02b319ef6ff2cba83e8dbabb3e6  ReleaseCenter/macos/sign_notarize.sh' | shasum -a 256 -c -
+          cp ReleaseCenter/trial/encrypted_bridge.py bridge.py
+          python -c 'import bridge,pathlib;bridge.generate(pathlib.Path("receiver"))'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public-key
+          path: receiver/receiver.pub
+          retention-days: 1
+      - name: Authenticate private master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import bridge,json,time,subprocess,base64,os,urllib.request,urllib.parse,hashlib
+          from pathlib import Path
+          bridge.AAD=b'client100-in'
+          key=bridge.serialization.load_pem_private_key(Path('receiver/receiver.key').read_bytes(),None)
+          Path('receiver/receiver.key').unlink()
+          for _ in range(120):
+              s=subprocess.check_output(['gh','api','repos/BSM1973/Liberty-ECHO-86/contents/.github/workflows/omniscience-client100-private.yml?ref=main','--jq','.content'])
+              lines=base64.b64decode(s).decode().splitlines()
+              prefix='# sealed '+os.environ['GITHUB_RUN_ID']+' '
+              msg=next((x[len(prefix):] for x in lines if x.startswith(prefix)),None)
+              if msg:break
+              time.sleep(6)
+          else:raise SystemExit('No sealed request')
+          class Local(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          try:
+              url=bridge.decrypt(key,json.loads(msg)).decode()
+              u=urllib.parse.urlsplit(url)
+              if u.scheme!='https' or u.netloc!='raw.githubusercontent.com':raise ValueError()
+              data=urllib.request.build_opener(Local).open(url,timeout=60).read(10652987)
+              if hashlib.sha256(data).hexdigest()!='f8abab45785f8edd49eb742af20255998d347721e6499622a51471bdc9bd6174':raise ValueError()
+          except Exception:raise SystemExit('Private input rejected') from None
+          Path('incoming').mkdir()
+          Path('incoming/app.zip').write_bytes(data)
+          PY
+          awk 'NR==175 || NR==247 || NR==248 {next} NR==177 {print "specs=()";next} {print}' ReleaseCenter/macos/sign_notarize.sh | sed 's/macOS-Universal/macOS-ARM64/g;s/SLUG}.installer/SLUG}.client.installer/' > "$RUNNER_TEMP/client.sh"
+          bash -n "$RUNNER_TEMP/client.sh"
+      - name: Developer ID, Apple Accepted, staple and Gatekeeper
+        env:
+          LIBERTY_PRODUCT_NAME: Omniscience Client V1.00
+          LIBERTY_SLUG: omniscience
+          LIBERTY_VERSION: '1.00'
+          LIBERTY_STANDALONE: 'true'
+          LIBERTY_NOTARY_AUTH: app-store-connect
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          set +x
+          umask 077
+          bash "$RUNNER_TEMP/client.sh" >"$RUNNER_TEMP/private.log" 2>&1 || { echo "::error::Release Center signing or Apple validation failed"; exit 1; }
+      - name: Seal verified installer
+        run: |
+          python - <<'PY'
+          import bridge,base64,json,pathlib
+          bridge.AAD=b'client100-out'
+          public=bridge.serialization.load_pem_public_key(base64.b64decode('LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUF1MTVHZnRNWXB6a3RCM0kzQjEvYgpySTQyYkZvdTFCaUVTYy9sWVVlSHFwcGdiQ2tsVjF5TWZNZzlseHFsR2RCWExXcm1NU1JwUFY3SVVUVkkyNFZCCnUwcHA4amY4L3NnUU9sV1kvMkt0bStuR0NrUVdzY2FmaVl3dnlMeG1KTzZDZmVGTzk1SklYbjRyc3Jlbk14MXgKQTVJOWdETlFwRW1BSWllQzBIR3pHV1hjdXM1clR6QnNSSGNRdm1hbFBXaFdBaFgzVEpqSTZKVmJuUDZ4VytKcwpnblFwQjA3UzJCRUZ1TkxmRkpoQThVOVJwSXJ1WFVBaDRoOExGRTZiL0ZIWExnQ2pnU1BnTnFBakFNMHJVYkZaCjBla2pSU2pNSFhUdXgwd3JQSEtkVlNreDZVa3krTTltSkhHSzNmN3pWYStZUnluWkZVcVlHTnV4QWdBcjMxTFAKYlVEd2w2RzYvVkRZbDdXNXhLR2lGNk8yd2FROEQyYVlVUFhTVS90dGE1b0hjTVlkZmNNZHl1OXZwbDJwdTY3RApYZVQxNXBIVlRRK0sxYWVlVEdvdGE0NjJpcFE0ZkNreFFMdDdtb1h2NWVZVS9NOFA1WEg3RjYrdmhxc2gzMEtJCjZXaGlGNk9lQXhEUys3ek04WmtJZjd6SzQ0aTNMamJPN1Z4NTZlcDd4cGpuQWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg=='))
+          pkg,=pathlib.Path('release-output').glob('*.pkg')
+          pathlib.Path('sealed.json').write_text(json.dumps(bridge.encrypt(public,pkg.read_bytes())))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-result
+          path: sealed.json
+          if-no-files-found: error
+          retention-days: 1

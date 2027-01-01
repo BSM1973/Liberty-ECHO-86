@@ -62,7 +62,7 @@ jobs:
           Path('incoming').mkdir()
           Path('incoming/app.zip').write_bytes(data)
           PY
-          awk 'NR==175 || NR==247 || NR==248 {next} NR==177 {print "specs=()";next} {print}' ReleaseCenter/macos/sign_notarize.sh | sed 's/macOS-Universal/macOS-ARM64/g;s/SLUG}.installer/SLUG}.client.installer/' > "$RUNNER_TEMP/client.sh"
+          awk 'NR==210 {print "chmod 755 \"$root\" \"$root/Applications\"; find \"$destination\" -type d -exec chmod 755 {} +; find \"$destination\" -type f -exec chmod 644 {} +; chmod 755 \"$destination/Contents/MacOS/Omniscience\""} NR==175 || NR==247 || NR==248 {next} NR==177 {print "specs=()";next} {print}' ReleaseCenter/macos/sign_notarize.sh | sed 's/macOS-Universal/macOS-ARM64/g;s/SLUG}.installer/SLUG}.client.installer/' > "$RUNNER_TEMP/client.sh"
           bash -n "$RUNNER_TEMP/client.sh"
       - name: Developer ID, Apple Accepted, staple and Gatekeeper
         env:

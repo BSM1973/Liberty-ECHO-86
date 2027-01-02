@@ -59,7 +59,24 @@ jobs:
             mkdir -p "imported/$platform"
             unzip -q "imported/$platform.outer.zip" -d "imported/$platform"
             rm "imported/$platform.outer.zip"
-            (cd "imported/$platform"; shasum -a 256 -c "$name.zip.sha256")
+            # PowerShell emits CRLF; enforce the exact expected archive name and hash.
+            python3 - "imported/$platform" "$name.zip" <<'PY'
+          import hashlib, pathlib, re, sys
+          directory, name = pathlib.Path(sys.argv[1]), sys.argv[2]
+          lines = (directory / (name + ".sha256")).read_text(encoding="ascii").splitlines()
+          if len(lines) != 1:
+              sys.exit("Invalid checksum record count")
+          record = re.fullmatch(r"([0-9a-fA-F]{64})[ \t]+\*?([^\r\n]+)", lines[0])
+          if record is None or record.group(2) != name:
+              sys.exit("Invalid checksum record or archive filename")
+          digest = hashlib.sha256()
+          with (directory / name).open("rb") as f:
+              for block in iter(lambda: f.read(1024 * 1024), b""):
+                  digest.update(block)
+          if digest.hexdigest() != record.group(1).lower():
+              sys.exit("SHA-256 mismatch: " + name)
+          print(name + ": SHA-256 OK")
+          PY
           }
           import_one macOS-arm64 17793297045 e103d562c02e40cf186d4d8e1997b06d9351c33d69701b15a26ca52b7f4b801d
           import_one Windows-x64 17793791338 df9bdaae9a7c5bd236c432ba90e96b8c23cac67ec25f4913054335600b1d31d8

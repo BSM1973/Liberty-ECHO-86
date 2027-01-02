@@ -1,0 +1,111 @@
+name: LIBERTY RELEASE CENTER — DAW Gold Master delivery
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/liberty-daw-final-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: liberty-daw-gold-master-029
+  cancel-in-progress: false
+
+jobs:
+  delivery:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'LRC DAW FINAL RELEASE')
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: BSM1973/Liberty-ECHO-86
+      SOURCE_REPO: BSM1973/BSM-DAW
+      SOURCE_SHA: 7be9b9e2ecd8402949b080871ead4b1bbaaab5f0
+      LOCK_SHA: c052a7c74dbc1c71856805b6ceb3de5073e21bc1
+      TAG: liberty-daw-base-v0.2.9-gold-master
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm locked source and import the two exact artifacts
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release already exists; refusing duplicate notarization."
+            exit 1
+          fi
+          test "$(gh api "repos/$SOURCE_REPO/git/ref/heads/main" --jq .object.sha)" = "$LOCK_SHA"
+          test "$(gh api "repos/$SOURCE_REPO/actions/runs/51645854034" --jq .conclusion)" = success
+          test "$(gh api "repos/$SOURCE_REPO/actions/runs/51645854034" --jq .head_sha)" = "$SOURCE_SHA"
+          mkdir -p incoming release-output imported
+          import_one() {
+            local platform="$1" id="$2" digest="$3"
+            local name="Liberty-BASE-Candidate-$platform"
+            gh api "repos/$SOURCE_REPO/actions/artifacts/$id" > "imported/$platform.json"
+            python3 - "imported/$platform.json" "$id" "$digest" "$name" "$SOURCE_SHA" <<'PY'
+          import json,sys
+          p,id,digest,name,sha=sys.argv[1:]
+          m=json.load(open(p))
+          assert m['id']==int(id) and m['name']==name and not m['expired']
+          assert m['digest']=='sha256:'+digest
+          assert m['workflow_run']['id']==51645854034 and m['workflow_run']['head_sha']==sha
+          PY
+            gh api "repos/$SOURCE_REPO/actions/artifacts/$id/zip" > "imported/$platform.outer.zip"
+            echo "$digest  imported/$platform.outer.zip" | shasum -a 256 -c -
+            mkdir -p "imported/$platform"
+            unzip -q "imported/$platform.outer.zip" -d "imported/$platform"
+            rm "imported/$platform.outer.zip"
+            (cd "imported/$platform"; shasum -a 256 -c "$name.zip.sha256")
+          }
+          import_one macOS-arm64 17793297045 e103d562c02e40cf186d4d8e1997b06d9351c33d69701b15a26ca52b7f4b801d
+          import_one Windows-x64 17793791338 df9bdaae9a7c5bd236c432ba90e96b8c23cac67ec25f4913054335600b1d31d8
+          python3 ReleaseCenterDAW/verify.py
+          mv imported/macOS-arm64/Liberty-BASE-Candidate-macOS-arm64.zip incoming/app.zip
+          mv imported/Windows-x64/Liberty-BASE-Candidate-Windows-x64.zip release-output/LIBERTY-DAW-BASE-v0.2.9-Windows-x64.zip
+          cp imported/macOS-arm64/BASE-PROVENANCE.json release-output/Mac-BASE-PROVENANCE.json
+          cp imported/Windows-x64/BASE-PROVENANCE.json release-output/Windows-BASE-PROVENANCE.json
+      - name: Apple Developer ID signing, notarization and staple only (no compilation)
+        env:
+          LIBERTY_PRODUCT_NAME: Liberty
+          LIBERTY_SLUG: liberty-daw
+          LIBERTY_VERSION: '0.2.9'
+          LIBERTY_STANDALONE: 'true'
+          LIBERTY_NOTARY_AUTH: app-store-connect
+          APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_INSTALLER_P12_BASE64 }}
+          APPLE_P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+          APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
+          IOS_ASC_PRIVATE_KEY: ${{ secrets.IOS_ASC_PRIVATE_KEY }}
+          IOS_ASC_KEY_ID: ${{ secrets.IOS_ASC_KEY_ID }}
+          IOS_ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+        run: |
+          bash -n ReleaseCenterDAW/sign_notarize.sh
+          bash ReleaseCenterDAW/sign_notarize.sh
+      - name: Verify the two final payloads and freeze a draft release
+        run: |
+          set -euo pipefail
+          pkg=release-output/LIBERTY-liberty-daw-macOS-ARM64-v0.2.9-SIGNED-NOTARIZED.pkg
+          test -s "$pkg"
+          pkgutil --check-signature "$pkg"
+          xcrun stapler validate "$pkg"
+          spctl --assess --type install --verbose=2 "$pkg"
+          mv "$pkg" release-output/LIBERTY-DAW-BASE-v0.2.9-macOS-ARM64-SIGNED-NOTARIZED.pkg
+          (cd release-output; shasum -a 256 *.pkg *.zip > SHA256SUMS.txt; shasum -a 256 -c SHA256SUMS.txt)
+          python3 - <<'PY'
+          import pathlib
+          for p in pathlib.Path('release-output').iterdir():
+              assert p.stat().st_size < 2*1024**3, f"GitHub asset exceeds 2 GiB: {p.name}"
+          PY
+          rm -rf incoming "$RUNNER_TEMP/unpack-app" "$RUNNER_TEMP/liberty-pkg"
+          gh release create "$TAG" release-output/* --target "$GITHUB_SHA" --draft --latest=false --title "LIBERTY DAW BASE — Gold Master v0.2.9" --notes "Exact approved Mac ARM64 and Windows x64 candidates. Mac re-signed and Apple notarized; Windows original portable ZIP, unsigned. Physical approval recorded on BSM-DAW MAIN. No DSP or voice changes, no rebuild. Draft for owner review."
+          mkdir verified-release
+          gh release download "$TAG" --dir verified-release
+          (cd verified-release; shasum -a 256 -c SHA256SUMS.txt)
+          xcrun stapler validate verified-release/*.pkg
+          spctl --assess --type install --verbose=2 verified-release/*.pkg
+          gh release view "$TAG" --json url,isDraft,assets --jq '{url,isDraft,assets:[.assets[]|{name,url,size}]}'
